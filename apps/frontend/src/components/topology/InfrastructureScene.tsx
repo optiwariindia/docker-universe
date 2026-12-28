@@ -71,6 +71,7 @@ function HostCitadel3D({
   return (
     <group
       position={position}
+      scale={0.78}
       onPointerOver={(e) => {
         e.stopPropagation();
         onHover(node);
@@ -181,7 +182,15 @@ function StackBuilding3D({
 }): React.ReactElement {
   const beaconRef = React.useRef<THREE.Mesh>(null);
   const color = getStackAccentColor(node);
-  const { footprint, buildingHeight, floorStep, visibleContainerCount, perFloor } = meta;
+  const {
+    footprint,
+    podiumHeight,
+    buildingHeight,
+    floorStep,
+    visibleContainerCount,
+    perFloor,
+    tierY,
+  } = meta;
 
   const floorCount = Math.max(1, Math.ceil(visibleContainerCount / perFloor));
   const colOffset = footprint * 0.44;
@@ -240,14 +249,31 @@ function StackBuilding3D({
         />
       </mesh>
 
+      {/* Subtle vertical tether back to y=0 plane for elevated/lower tiers */}
+      {Math.abs(tierY) > 0.25 && (
+        <Line
+          points={[
+            [0, 0, 0],
+            [0, -tierY, 0],
+          ]}
+          color={color}
+          lineWidth={1}
+          dashed
+          dashSize={0.25}
+          gapSize={0.2}
+          transparent
+          opacity={0.35}
+        />
+      )}
+
       {/* Lobby / Podium Base */}
       <mesh
-        position={[0, 0.36, 0]}
+        position={[0, podiumHeight * 0.65, 0]}
         onPointerOver={handleOver}
         onPointerOut={handleOut}
         onClick={handleClick}
       >
-        <boxGeometry args={[footprint * 0.9, 0.38, footprint * 0.9]} />
+        <boxGeometry args={[footprint * 0.9, podiumHeight * 0.85, footprint * 0.9]} />
         <meshStandardMaterial color="#162038" roughness={0.35} metalness={0.8} />
       </mesh>
 
@@ -288,10 +314,10 @@ function StackBuilding3D({
 
       {/* Architectural Floor Separator Slabs */}
       {Array.from({ length: floorCount + 1 }, (_, i) => {
-        const slabY = 0.56 + i * floorStep;
+        const slabY = podiumHeight + i * floorStep;
         return (
           <mesh key={i} position={[0, slabY, 0]} raycast={noopRaycast}>
-            <boxGeometry args={[footprint * 0.92, 0.06, footprint * 0.92]} />
+            <boxGeometry args={[footprint * 0.92, 0.055, footprint * 0.92]} />
             <meshStandardMaterial color="#1e293b" roughness={0.4} metalness={0.8} />
           </mesh>
         );
@@ -660,29 +686,42 @@ function InfrastructureWorld({
     [visibleNodes],
   );
 
+  const nodeKindById = React.useMemo(
+    () => new Map(graph.nodes.map((n) => [n.id, n.kind])),
+    [graph.nodes],
+  );
+
   return (
     <>
       <color attach="background" args={['#050914']} />
-      <fog attach="fog" args={['#050914', 28, 78]} />
-      <ambientLight intensity={0.45} />
-      <hemisphereLight args={['#bae6fd', '#0b1224', 0.55]} />
-      <directionalLight position={[16, 24, 14]} intensity={1.35} color="#e0f2fe" />
-      <directionalLight position={[-14, 10, -12]} intensity={0.5} color="#38bdf8" />
-      <pointLight position={[0, 7, 0]} intensity={1.6} color="#38bdf8" distance={30} />
+      <fog attach="fog" args={['#050914', Math.max(26, layout.maxSpan * 1.35), Math.max(64, layout.maxSpan * 3.1)]} />
+      <ambientLight intensity={0.48} />
+      <hemisphereLight args={['#bae6fd', '#0b1224', 0.58]} />
+      <directionalLight position={[14, 22, 12]} intensity={1.35} color="#e0f2fe" />
+      <directionalLight position={[-12, 8, -10]} intensity={0.5} color="#38bdf8" />
+      <pointLight position={[0, 5, 0]} intensity={1.5} color="#38bdf8" distance={26} />
 
-      {/* Ground-Level Cyber City Grid */}
+      {/* Main Ground Plane Grid */}
       <Grid
         position={[0, 0, 0]}
-        args={[80, 80]}
-        cellSize={2}
-        cellThickness={0.55}
+        args={[48, 48]}
+        cellSize={2.5}
+        cellThickness={0.5}
         cellColor="#1e3a5f"
         sectionSize={10}
-        sectionThickness={1.1}
+        sectionThickness={1.0}
         sectionColor="#0ea5e9"
-        fadeDistance={58}
+        fadeDistance={Math.max(32, layout.maxSpan * 1.9)}
         infiniteGrid
       />
+
+      {/* Subtle Tier Reference Ring for Sub-Surface Networks */}
+      {showNetworks && (
+        <mesh position={[0, -2.6, 0]} rotation={[Math.PI / 2, 0, 0]} raycast={noopRaycast}>
+          <ringGeometry args={[2.5, 2.65, 48]} />
+          <meshBasicMaterial color="#22d3ee" transparent opacity={0.22} />
+        </mesh>
+      )}
 
       {/* Edges */}
       {graph.edges.map((edge) => {
@@ -695,13 +734,17 @@ function InfrastructureWorld({
         const to = layout.positions.get(edge.target);
         if (!from || !to) return null;
 
+        const targetKind = nodeKindById.get(edge.target);
+
         const startPt: [number, number, number] =
-          edge.kind === 'host-link' ? [from[0], 0.06, from[2]] : from;
+          edge.kind === 'host-link'
+            ? [from[0], targetKind === 'network' ? -0.4 : 1.1, from[2]]
+            : from;
         const endPt: [number, number, number] =
           edge.kind === 'host-link'
-            ? [to[0], 0.06, to[2]]
+            ? [to[0], targetKind === 'network' ? to[1] : to[1] + 0.12, to[2]]
             : edge.kind === 'volume-mount'
-              ? [to[0], 0.75, to[2]]
+              ? [to[0], to[1] + 0.72, to[2]]
               : to;
 
         const color =
@@ -716,9 +759,9 @@ function InfrastructureWorld({
             key={edge.id}
             points={[startPt, endPt]}
             color={color}
-            lineWidth={edge.kind === 'host-link' ? 1.8 : 1.15}
+            lineWidth={edge.kind === 'host-link' ? 1.5 : 1.05}
             transparent
-            opacity={edge.kind === 'host-link' ? 0.45 : 0.65}
+            opacity={edge.kind === 'host-link' ? 0.38 : 0.55}
           />
         );
       })}
@@ -737,13 +780,15 @@ function InfrastructureWorld({
             );
           case 'stack': {
             const meta = layout.stackMeta.get(node.id) ?? {
-              footprint: 2.8,
-              buildingHeight: 2.4,
-              floorStep: 0.96,
+              footprint: 2.45,
+              podiumHeight: 0.44,
+              buildingHeight: 2.1,
+              floorStep: 0.78,
               perFloor: 1 as const,
-              moduleWidth: 1.85,
-              moduleDepth: 1.85,
+              moduleWidth: 1.65,
+              moduleDepth: 1.65,
               visibleContainerCount: 0,
+              tierY: position[1],
             };
             return (
               <StackBuilding3D
@@ -799,12 +844,12 @@ function InfrastructureWorld({
 
       <OrbitControls
         ref={controlsRef}
-        target={[0, 1.8, 0]}
+        target={layout.boundsCenter}
         enableDamping
         dampingFactor={0.07}
         minDistance={6}
-        maxDistance={60}
-        maxPolarAngle={Math.PI / 1.9}
+        maxDistance={Math.max(48, layout.maxSpan * 2.4)}
+        maxPolarAngle={Math.PI / 1.45}
       />
     </>
   );
@@ -856,6 +901,11 @@ export function InfrastructureScene({
       }
     },
     [navigate],
+  );
+
+  const initialLayout = React.useMemo(
+    () => compute3DTopologyLayout(graph, { showStopped: true }),
+    [graph],
   );
 
   const handleResetCamera = () => {
@@ -954,7 +1004,7 @@ export function InfrastructureScene({
 
       <WebGLErrorBoundary fallback={<Infrastructure2DFallback graph={graph} />}>
         <Canvas
-          camera={{ position: [18, 14, 22], fov: 46 }}
+          camera={{ position: initialLayout.recommendedCameraPosition, fov: 46 }}
           dpr={[1, 2]}
           gl={{ antialias: true }}
         >
