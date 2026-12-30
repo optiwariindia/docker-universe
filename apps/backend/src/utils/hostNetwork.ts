@@ -37,10 +37,17 @@ export interface ProcNetDevEntry {
   txBytes: number;
 }
 
+export interface ProcNetRouteSubnet {
+  iface: string;
+  destination: number;
+  mask: number;
+}
+
 export interface ProcNetworkSnapshot {
   source: 'host-proc' | 'proc';
   defaultInterface: string | null;
   devEntries: ProcNetDevEntry[];
+  ipv4ByInterface?: Record<string, string[]>;
   ipv6ByInterface: Record<string, string[]>;
 }
 
@@ -143,6 +150,126 @@ export function parseProcNetIfInet6(inet6Content: string): Record<string, string
   return result;
 }
 
+function parseDottedIpv4(ip: string): number | null {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return (((nums[0]! << 24) | (nums[1]! << 16) | (nums[2]! << 8) | nums[3]!) >>> 0);
+}
+
+function parseProcRouteHexIpv4(hex8: string): number | null {
+  if (!/^[0-9a-fA-F]{8}$/.test(hex8)) return null;
+  if (os.endianness() === 'LE') {
+    const o1 = parseInt(hex8.slice(6, 8), 16);
+    const o2 = parseInt(hex8.slice(4, 6), 16);
+    const o3 = parseInt(hex8.slice(2, 4), 16);
+    const o4 = parseInt(hex8.slice(0, 2), 16);
+    return (((o1 << 24) | (o2 << 16) | (o3 << 8) | o4) >>> 0);
+  }
+  return parseInt(hex8, 16) >>> 0;
+}
+
+export function parseProcNetRouteSubnets(routeContent: string): ProcNetRouteSubnet[] {
+  const lines = routeContent.split(/\r?\n/).slice(1);
+  const subnets: ProcNetRouteSubnet[] = [];
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const cols = line.split(/\s+/);
+    const iface = cols[0];
+    const destHex = cols[1];
+    const gwHex = cols[2];
+    const maskHex = cols[7];
+
+    if (!iface || !destHex || !gwHex || !maskHex) continue;
+    // On-link subnet routes have Gateway == 00000000 and non-zero destination/mask
+    if (gwHex !== '00000000' || destHex === '00000000' || maskHex === '00000000') continue;
+
+    const destination = parseProcRouteHexIpv4(destHex);
+    const mask = parseProcRouteHexIpv4(maskHex);
+    if (destination === null || mask === null) continue;
+
+    subnets.push({ iface, destination, mask });
+  }
+
+  return subnets;
+}
+
+export function parseProcNetFibTrieLocalIpv4(fibTrieContent: string): string[] {
+  const ips = new Set<string>();
+  let currentIp: string | null = null;
+  let inLocalSection = false;
+
+  for (const rawLine of fibTrieContent.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    if (trimmed === 'Local:') {
+      inLocalSection = true;
+      currentIp = null;
+      continue;
+    }
+    if (trimmed === 'Main:') {
+      if (inLocalSection) break;
+      continue;
+    }
+
+    const ipMatch = trimmed.match(/^\|--\s+(\d{1,3}(?:\.\d{1,3}){3})$/);
+    if (ipMatch && ipMatch[1]) {
+      currentIp = ipMatch[1];
+      continue;
+    }
+
+    if (trimmed.startsWith('+--')) {
+      currentIp = null;
+      continue;
+    }
+
+    if (currentIp && /\/32\s+host\s+LOCAL\b/.test(trimmed)) {
+      if (parseDottedIpv4(currentIp) !== null) {
+        ips.add(currentIp);
+      }
+      currentIp = null;
+    }
+  }
+
+  return Array.from(ips);
+}
+
+export function mapLocalIpv4ToInterfaces(
+  localIps: string[],
+  subnets: ProcNetRouteSubnet[],
+): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  const sortedSubnets = [...subnets].sort((a, b) => b.mask - a.mask);
+
+  for (const ip of localIps) {
+    const ipInt = parseDottedIpv4(ip);
+    if (ipInt === null) continue;
+
+    let targetIface: string | null = null;
+    if ((ipInt & 0xff000000) >>> 0 === 0x7f000000) {
+      targetIface = 'lo';
+    } else {
+      const matched = sortedSubnets.find(
+        (s) => ((ipInt & s.mask) >>> 0) === ((s.destination & s.mask) >>> 0),
+      );
+      targetIface = matched?.iface ?? null;
+    }
+
+    if (!targetIface) continue;
+    const list = result[targetIface] ?? [];
+    if (!list.includes(ip)) {
+      list.push(ip);
+    }
+    result[targetIface] = list;
+  }
+
+  return result;
+}
+
 export async function readProcNetworkSnapshot(
   hostProcPath: string,
 ): Promise<ProcNetworkSnapshot | null> {
@@ -155,16 +282,26 @@ export async function readProcNetworkSnapshot(
 
   for (const netDir of candidates) {
     try {
-      const [devRaw, routeRaw, inet6Raw] = await Promise.all([
+      const [devRaw, routeRaw, inet6Raw, fibTrieRaw] = await Promise.all([
         fs.readFile(path.join(netDir, 'dev'), 'utf8'),
         fs.readFile(path.join(netDir, 'route'), 'utf8').catch(() => ''),
         fs.readFile(path.join(netDir, 'if_inet6'), 'utf8').catch(() => ''),
+        fs.readFile(path.join(netDir, 'fib_trie'), 'utf8').catch(() => ''),
       ]);
+
+      const ipv4ByInterface =
+        fibTrieRaw && routeRaw
+          ? mapLocalIpv4ToInterfaces(
+              parseProcNetFibTrieLocalIpv4(fibTrieRaw),
+              parseProcNetRouteSubnets(routeRaw),
+            )
+          : {};
 
       return {
         source: isMountedHostProc ? 'host-proc' : 'proc',
         defaultInterface: routeRaw ? parseProcNetRouteDefaultInterface(routeRaw) : null,
         devEntries: parseProcNetDev(devRaw),
+        ipv4ByInterface,
         ipv6ByInterface: inet6Raw ? parseProcNetIfInet6(inet6Raw) : {},
       };
     } catch {
@@ -222,13 +359,26 @@ export function resolveHostNetworkInterfaces(
   if (procSnapshot && procSnapshot.source === 'host-proc' && procSnapshot.devEntries.length > 0) {
     // Prefer host PID 1 procfs interfaces so container bridge eth0 is not misrepresented as host eth0
     usedHostProc = true;
+    const osMacByIp = new Map<string, string>();
+    for (const addrs of Object.values(osRaw)) {
+      if (!addrs) continue;
+      for (const addr of addrs) {
+        if (addr.family === 'IPv4' && addr.mac && addr.mac !== '00:00:00:00:00:00') {
+          osMacByIp.set(addr.address, addr.mac);
+        }
+      }
+    }
+
     for (const dev of procSnapshot.devEntries) {
       const kind = classifyInterfaceKind(dev.name, dev.name === 'lo');
+      const ipv4 = procSnapshot.ipv4ByInterface?.[dev.name] ?? [];
+      // Only reuse MAC from os.networkInterfaces() when it owns the exact same host IPv4
+      const matchedMac = ipv4.map((ip) => osMacByIp.get(ip)).find(Boolean);
       interfaces.push({
         name: dev.name,
-        ipv4: [],
+        ipv4,
         ipv6: procSnapshot.ipv6ByInterface[dev.name] ?? [],
-        mac: '—',
+        mac: matchedMac ?? '—',
         internal: kind === 'loopback',
         kind,
         source: 'host-proc',

@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyInterfaceKind,
+  mapLocalIpv4ToInterfaces,
   parseProcNetDev,
+  parseProcNetFibTrieLocalIpv4,
   parseProcNetIfInet6,
   parseProcNetRouteDefaultInterface,
+  parseProcNetRouteSubnets,
   resolveHostNetworkInterfaces,
 } from '../src/utils/hostNetwork.js';
 
@@ -51,6 +54,47 @@ describe('hostNetwork utilities', () => {
     });
   });
 
+  it('extracts local IPv4 addresses from fib_trie and maps them to host interfaces via route subnets', () => {
+    const fibTrie = [
+      'Local:',
+      '  +-- 0.0.0.0/0 3 0 5',
+      '     +-- 127.0.0.0/8 2 0 2',
+      '        |-- 127.0.0.0',
+      '           /32 link BROADCAST',
+      '        |-- 127.0.0.1',
+      '           /32 host LOCAL',
+      '     +-- 172.17.0.0/16 2 0 2',
+      '        |-- 172.17.0.1',
+      '           /32 host LOCAL',
+      '     +-- 192.168.1.0/24 2 0 2',
+      '        |-- 192.168.1.45',
+      '           /32 host LOCAL',
+      '        |-- 192.168.1.255',
+      '           /32 link BROADCAST',
+      'Main:',
+      '  +-- 0.0.0.0/0 3 0 5',
+      '     |-- 192.168.1.1',
+      '        /32 link UNICAST',
+    ].join('\n');
+
+    const route = [
+      'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT',
+      'enp3s0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0',
+      'docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0',
+      'enp3s0\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0',
+    ].join('\n');
+
+    const localIps = parseProcNetFibTrieLocalIpv4(fibTrie);
+    expect(localIps).toEqual(['127.0.0.1', '172.17.0.1', '192.168.1.45']);
+
+    const subnets = parseProcNetRouteSubnets(route);
+    expect(mapLocalIpv4ToInterfaces(localIps, subnets)).toEqual({
+      lo: ['127.0.0.1'],
+      docker0: ['172.17.0.1'],
+      enp3s0: ['192.168.1.45'],
+    });
+  });
+
   it('prefers host PID 1 procfs interfaces and auto-selects default route over container eth0', () => {
     const resolved = resolveHostNetworkInterfaces(
       {
@@ -73,6 +117,11 @@ describe('hostNetwork utilities', () => {
           { name: 'docker0', rxBytes: 100, txBytes: 100 },
           { name: 'enp3s0', rxBytes: 50000, txBytes: 30000 },
         ],
+        ipv4ByInterface: {
+          lo: ['127.0.0.1'],
+          docker0: ['172.17.0.1'],
+          enp3s0: ['192.168.1.45'],
+        },
         ipv6ByInterface: {
           enp3s0: ['fe80:0:0:0:1:2:3:4'],
         },
@@ -85,8 +134,9 @@ describe('hostNetwork utilities', () => {
     expect(resolved.interfaces[0]?.name).toBe('enp3s0');
     expect(resolved.interfaces[0]?.isPrimary).toBe(true);
     expect(resolved.interfaces[0]?.source).toBe('host-proc');
-    // Does not leak container bridge IP 172.18.0.2 onto host interface
-    expect(resolved.interfaces[0]?.ipv4).toEqual([]);
+    // Reports real host IPv4 from fib_trie + route, never container bridge IP 172.18.0.2
+    expect(resolved.interfaces[0]?.ipv4).toEqual(['192.168.1.45']);
+    expect(resolved.interfaces[0]?.mac).toBe('—');
   });
 
   it('honors manual preferredHostInterface even when interface is not auto-discovered', () => {

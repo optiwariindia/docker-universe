@@ -190,7 +190,7 @@ export async function collectHostMetrics(
   ];
 
   const netNote = resolvedNet.usedHostProc
-    ? ` Host interfaces read from ${env.HOST_PROC_PATH}/1/net (IPv4 requires network_mode: host).`
+    ? ` Host interfaces and IPv4 addresses read from ${env.HOST_PROC_PATH}/1/net (fib_trie + route).`
     : env.HOST_PROC_PATH !== '/proc'
       ? ' Container bridge namespace detected for interfaces; select/specify the primary host interface manually if needed.'
       : '';
