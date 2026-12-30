@@ -186,3 +186,74 @@ export const deleteVolumeBodySchema = z.object({
   confirm: z.boolean().optional(),
   confirmName: z.string().trim().min(1).max(255).optional(),
 });
+
+export const oidcProviderSlugParamSchema = z.object({
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(2)
+    .max(32)
+    .regex(/^[a-z0-9][a-z0-9-]*$/, 'Slug must be lowercase letters, numbers, and hyphens'),
+});
+
+const oidcProviderBaseSchema = {
+  name: z.string().trim().min(2).max(48),
+  enabled: z.boolean().default(true),
+  issuerUrl: z
+    .string()
+    .trim()
+    .url('Issuer URL must be a valid URL')
+    .refine(
+      (u) => u.startsWith('https://') || u.startsWith('http://'),
+      'Issuer URL must start with https:// or http://',
+    ),
+  clientId: z.string().trim().min(1).max(255),
+  redirectUri: z
+    .string()
+    .trim()
+    .max(512)
+    .optional()
+    .default('')
+    .refine(
+      (u) => !u || u.startsWith('https://') || u.startsWith('http://'),
+      'Redirect URI must be empty (auto-detected) or a valid http(s) URL',
+    ),
+  scopes: z.string().trim().min(1).max(255).default('openid profile email'),
+  autoProvision: z.boolean().default(true),
+  defaultRole: z.enum(['admin', 'operator', 'viewer']).default('viewer'),
+  groupsClaim: z.string().trim().max(64).default('groups'),
+  adminGroup: z.string().trim().max(128).optional().default(''),
+  operatorGroup: z.string().trim().max(128).optional().default(''),
+};
+
+export const createOidcProviderSchema = z.object({
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(2)
+    .max(32)
+    .regex(/^[a-z0-9][a-z0-9-]*$/, 'Slug must be lowercase letters, numbers, and hyphens'),
+  ...oidcProviderBaseSchema,
+  clientSecret: z.string().min(1, 'Client secret is required').max(1024),
+});
+
+export const updateOidcProviderSchema = z.object({
+  name: oidcProviderBaseSchema.name.optional(),
+  enabled: z.boolean().optional(),
+  issuerUrl: oidcProviderBaseSchema.issuerUrl.optional(),
+  clientId: oidcProviderBaseSchema.clientId.optional(),
+  clientSecret: z.string().max(1024).optional(),
+  redirectUri: oidcProviderBaseSchema.redirectUri.optional(),
+  scopes: oidcProviderBaseSchema.scopes.optional(),
+  autoProvision: z.boolean().optional(),
+  defaultRole: z.enum(['admin', 'operator', 'viewer']).optional(),
+  groupsClaim: z.string().trim().max(64).optional(),
+  adminGroup: z.string().trim().max(128).optional(),
+  operatorGroup: z.string().trim().max(128).optional(),
+});
+
+export const updateAuthSettingsSchema = z.object({
+  disableLocalLogin: z.boolean(),
+});

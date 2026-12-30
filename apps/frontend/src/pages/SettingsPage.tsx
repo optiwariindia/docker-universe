@@ -7,6 +7,7 @@ import type {
   HostConfigItem,
   MonitoringPreferences,
 } from '@docker-universe/shared';
+import { OidcProvidersSection } from '@/components/settings/OidcProvidersSection';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
@@ -15,7 +16,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { apiRequest, ApiError } from '@/lib/api';
 
 export function SettingsPage(): React.ReactElement {
-  const { isAdmin, canManageContainers } = useAuth();
+  const { user, isAdmin, canManageContainers } = useAuth();
   const queryClient = useQueryClient();
   const [saveMessage, setSaveMessage] = React.useState<string | null>(null);
   const [currentPassword, setCurrentPassword] = React.useState('');
@@ -245,6 +246,9 @@ export function SettingsPage(): React.ReactElement {
         </Card>
       </div>
 
+      {/* OIDC / SSO Identity Providers (Admin only — zero restart) */}
+      {isAdmin && <OidcProvidersSection />}
+
       {/* Change My Password */}
       <Card>
         <CardHeader>
@@ -254,56 +258,66 @@ export function SettingsPage(): React.ReactElement {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handlePasswordSubmit} className="grid gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-xs text-slate-400">Current Password</label>
-              <Input
-                type="password"
-                required
-                minLength={6}
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-slate-400">New Password</label>
-              <Input
-                type="password"
-                required
-                minLength={8}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Minimum 8 characters"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-slate-400">Confirm New Password</label>
-              <Input
-                type="password"
-                required
-                minLength={8}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-              />
-            </div>
-            <div className="flex flex-wrap items-center gap-3 sm:col-span-3">
-              <Button type="submit" disabled={passwordMutation.isPending}>
-                <KeyRound className="h-4 w-4" />
-                {passwordMutation.isPending ? 'Updating...' : 'Update Password'}
-              </Button>
-              {passwordMessage && (
-                <span
-                  className={
-                    passwordMessage.type === 'success'
-                      ? 'text-xs text-emerald-300'
-                      : 'text-xs text-rose-300'
-                  }
-                >
-                  {passwordMessage.text}
-                </span>
-              )}
-            </div>
-          </form>
+          {user?.authProvider === 'oidc' ? (
+            <p className="text-sm text-slate-300">
+              Your account is authenticated via{' '}
+              <span className="font-semibold text-sky-300">
+                OIDC / SSO{user.oidcProvider ? ` (${user.oidcProvider})` : ''}
+              </span>
+              . Manage your password and MFA settings directly in your identity provider.
+            </p>
+          ) : (
+            <form onSubmit={handlePasswordSubmit} className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">Current Password</label>
+                <Input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">New Password</label>
+                <Input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Minimum 8 characters"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">Confirm New Password</label>
+                <Input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-3 sm:col-span-3">
+                <Button type="submit" disabled={passwordMutation.isPending}>
+                  <KeyRound className="h-4 w-4" />
+                  {passwordMutation.isPending ? 'Updating...' : 'Update Password'}
+                </Button>
+                {passwordMessage && (
+                  <span
+                    className={
+                      passwordMessage.type === 'success'
+                        ? 'text-xs text-emerald-300'
+                        : 'text-xs text-rose-300'
+                    }
+                  >
+                    {passwordMessage.text}
+                  </span>
+                )}
+              </div>
+            </form>
+          )}
         </CardContent>
       </Card>
 

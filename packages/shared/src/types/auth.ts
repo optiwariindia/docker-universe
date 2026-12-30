@@ -1,13 +1,45 @@
 export type UserRole = 'admin' | 'operator' | 'viewer';
 
+export type AuthProvider = 'local' | 'oidc';
+
 export interface UserProfile {
   id: string;
   username: string;
   email: string;
   role: UserRole;
+  authProvider?: AuthProvider;
+  oidcProvider?: string | null;
   isActive: boolean;
   lastLoginAt: string | null;
   createdAt: string;
+}
+
+export interface OidcPublicProvider {
+  slug: string;
+  name: string;
+}
+
+export interface AuthPublicConfig {
+  disableLocalLogin: boolean;
+  oidcProviders: OidcPublicProvider[];
+}
+
+export interface OidcProviderConfig {
+  slug: string;
+  name: string;
+  enabled: boolean;
+  issuerUrl: string;
+  clientId: string;
+  hasClientSecret: boolean;
+  redirectUri: string;
+  scopes: string;
+  autoProvision: boolean;
+  defaultRole: UserRole;
+  groupsClaim: string;
+  adminGroup: string;
+  operatorGroup: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface LoginRequest {

@@ -31,6 +31,30 @@ const envSchema = z.object({
   INITIAL_ADMIN_EMAIL: z.string().email().default('admin@docker-universe.local'),
   INITIAL_ADMIN_PASSWORD: z.string().default('ChangeMeNow!123'),
 
+  // --- Optional one-time OIDC seed (manage providers dynamically in Settings UI) ---
+  OIDC_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
+  OIDC_PROVIDER_NAME: z.string().trim().min(1).max(48).default('SSO'),
+  OIDC_ISSUER_URL: z.string().trim().optional().default(''),
+  OIDC_CLIENT_ID: z.string().trim().optional().default(''),
+  OIDC_CLIENT_SECRET: z.string().optional().default(''),
+  OIDC_REDIRECT_URI: z.string().trim().optional().default(''),
+  OIDC_SCOPES: z.string().trim().default('openid profile email'),
+  OIDC_AUTO_PROVISION: z
+    .string()
+    .optional()
+    .transform((v) => v !== 'false'),
+  OIDC_DISABLE_LOCAL_LOGIN: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
+  OIDC_DEFAULT_ROLE: z.enum(['admin', 'operator', 'viewer']).default('viewer'),
+  OIDC_GROUPS_CLAIM: z.string().trim().default('groups'),
+  OIDC_ADMIN_GROUP: z.string().trim().optional().default(''),
+  OIDC_OPERATOR_GROUP: z.string().trim().optional().default(''),
+
   DOCKER_ADAPTER: z.enum(['dockerode', 'mock']).default('dockerode'),
   DOCKER_SOCKET_PATH: z.string().default('/var/run/docker.sock'),
   DOCKER_HOST: z.string().optional().default(''),

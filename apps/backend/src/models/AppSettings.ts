@@ -4,6 +4,9 @@ import type { MonitoringPreferences } from '@docker-universe/shared';
 export interface AppSettingsDocument extends Document {
   key: string;
   monitoring: MonitoringPreferences;
+  auth: {
+    disableLocalLogin: boolean;
+  };
   updatedBy: string;
   createdAt: Date;
   updatedAt: Date;
@@ -21,6 +24,9 @@ const appSettingsSchema = new Schema<AppSettingsDocument>(
       enable3DByDefault: { type: Boolean, default: true },
       defaultLogTailLines: { type: Number, default: 200 },
       preferredHostInterface: { type: String, default: '' },
+    },
+    auth: {
+      disableLocalLogin: { type: Boolean, default: false },
     },
     updatedBy: { type: String, default: 'system' },
   },

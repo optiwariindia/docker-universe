@@ -318,6 +318,62 @@ See [infrastructure/docker/nginx.conf](./infrastructure/docker/nginx.conf) for t
 
 ---
 
+### 6.1 Enabling OIDC / SSO (Multiple Dynamic Providers, Zero Restart)
+
+Docker Universe supports **multiple simultaneous OpenID Connect providers** (Authentik, Keycloak, Authelia, Okta, Google, Entra ID, Dex, etc.) configured dynamically in MongoDB — **no `.env` edits or container restarts required**. Each flow uses **Authorization Code + PKCE (`S256`)**, JWKS signature verification (`RS256`/`RS384`/`RS512`/`ES256`/`ES384`), signed `HttpOnly` transaction state cookies bound to the provider slug, nonce checking, optional group-to-role mapping, and auto-provisioning.
+
+Client secrets are encrypted at rest with **AES-256-GCM** using a key derived from `JWT_SECRET` and are never returned to the browser.
+
+1. Choose a short URL slug for each provider (e.g., `authentik`, `keycloak`, `google`).
+2. Register a confidential OIDC application in your identity provider with:
+   - **Redirect URI:** `https://universe.example.com/api/v1/auth/oidc/<slug>/callback`
+   - **Scopes:** `openid profile email` *(plus `groups` if mapping roles)*
+3. In Docker Universe, open **Settings → OIDC / SSO Identity Providers → Add Provider**:
+   - Enter **Display Name**, **Slug**, **Issuer URL**, **Client ID**, and **Client Secret**.
+   - Leave **Redirect URI Override** blank to auto-detect from the request origin, or enter the exact URL registered with your IdP.
+   - Optionally configure **Default Role**, **Groups Claim**, **Admin Group**, **Operator Group**, and **Auto-provision**.
+4. Click **Test** on the provider row to verify `.well-known/openid-configuration` discovery immediately.
+5. Each enabled provider appears automatically as a button on the login screen.
+6. Enable **Disable Local Password Login (SSO-only)** only after confirming an admin can sign in via SSO. (Disabling or deleting the last active provider automatically re-enables local login to prevent lockout.)
+
+> **Optional one-time bootstrap seed:** Legacy `OIDC_*` variables in `.env` are still accepted strictly to seed the first provider on a fresh database when no providers exist in MongoDB yet. All subsequent edits should be made in **Settings**.
+
+> **Important:** Keep `JWT_SECRET` stable across restarts — rotating `JWT_SECRET` makes previously encrypted provider client secrets unreadable until re-entered in **Settings**.
+
+#### 6.1.1 Authentik Setup Walkthrough
+
+1. **Create a Provider in Authentik** (**Admin → Applications → Providers → Create → OAuth2/OpenID Provider**):
+   - **Name:** `Docker Universe`
+   - **Client type:** `Confidential`
+   - **Redirect URIs / Origins:** `https://universe.example.com/api/v1/auth/oidc/authentik/callback` *(replace `universe.example.com` with your domain and `authentik` with the slug you use below)*
+   - **Signing Key:** Select an RSA signing key (e.g., `authentik Self-signed Certificate` — `RS256` supported)
+   - **Scopes:** `openid`, `email`, `profile` *(include `groups` if mapping roles from Authentik groups)*
+   - Save and copy the generated **Client ID** and **Client Secret**.
+2. **Create an Application in Authentik** (**Applications → Applications → Create**):
+   - **Name:** `Docker Universe`
+   - **Slug:** `docker-universe`
+   - **Provider:** Select the `Docker Universe` provider created above.
+   - Copy the **OpenID Configuration Issuer** URL from the provider page (typically `https://auth.example.com/application/o/docker-universe/`).
+3. **Add the Provider in Docker Universe** (**Settings → OIDC / SSO Identity Providers → Add Provider** — zero restart):
+   - **Display Name:** `Authentik`
+   - **Slug:** `authentik`
+   - **Issuer URL:** `https://auth.example.com/application/o/docker-universe/` *(with or without trailing slash)*
+   - **Client ID / Client Secret:** Paste values from Authentik *(secret is encrypted with AES-256-GCM in MongoDB)*
+   - **Redirect URI Override:** Leave blank to auto-detect, or set `https://universe.example.com/api/v1/auth/oidc/authentik/callback`
+   - **Scopes:** `openid profile email groups` *(or `openid profile email` if not using groups)*
+   - **Default Role:** `viewer` *(recommended)*
+   - **Groups Claim:** `groups`
+   - **Admin Group:** e.g., `docker-universe-admins` *(optional exact Authentik group name)*
+   - **Operator Group:** e.g., `docker-universe-operators` *(optional exact Authentik group name)*
+   - **Auto-provision new users:** Enabled
+4. **Test & Verify:**
+   - Click **Test** on the provider row to confirm `.well-known/openid-configuration` discovery succeeds.
+   - Log out, verify **Sign in with Authentik** appears on `/login`, and test logging in with an admin account before turning on **SSO-Only Mode**.
+   - Ensure `COOKIE_SECURE=true` and matching `CORS_ORIGIN` when running behind HTTPS/Nginx Proxy Manager.
+   - Every Authentik user must provide an `email` claim. If an existing local account shares the verified email, it links automatically.
+
+---
+
 ## 7. Database Operations & Backups
 
 - MongoDB stores `users`, `appsettings`, `dockerhosts`, `metricsnapshots`, and `auditlogs`.

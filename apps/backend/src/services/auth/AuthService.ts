@@ -6,9 +6,21 @@ import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { AppSettingsModel } from '../../models/AppSettings.js';
 import { DockerHostModel } from '../../models/DockerHost.js';
+import { OidcProviderModel } from '../../models/OidcProvider.js';
 import { type UserDocument, UserModel } from '../../models/User.js';
 import { UnauthorizedError } from '../../utils/errors.js';
 import { setPreferredHostInterface } from '../../utils/hostMetrics.js';
+import { encryptSecret } from '../../utils/secretCrypto.js';
+
+function slugifyProviderName(name: string): string {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  return slug.length >= 2 ? slug : 'sso-provider';
+}
 
 export function toUserProfile(userDoc: UserDocument): UserProfile {
   return {
@@ -16,6 +28,8 @@ export function toUserProfile(userDoc: UserDocument): UserProfile {
     username: userDoc.username,
     email: userDoc.email,
     role: userDoc.role,
+    authProvider: userDoc.authProvider ?? 'local',
+    oidcProvider: userDoc.oidcProvider ?? null,
     isActive: userDoc.isActive,
     lastLoginAt: userDoc.lastLoginAt ? userDoc.lastLoginAt.toISOString() : null,
     createdAt: userDoc.createdAt.toISOString(),
@@ -104,6 +118,9 @@ export async function bootstrapDatabaseDefaults(): Promise<void> {
         defaultLogTailLines: 200,
         preferredHostInterface: env.HOST_NETWORK_INTERFACE || '',
       },
+      auth: {
+        disableLocalLogin: false,
+      },
       updatedBy: 'system',
     });
     setPreferredHostInterface(env.HOST_NETWORK_INTERFACE || null);
@@ -136,6 +153,43 @@ export async function bootstrapDatabaseDefaults(): Promise<void> {
       readOnly: env.DOCKER_READ_ONLY,
       description: 'Primary configured Docker Engine connection',
     });
+  }
+
+  // Optional one-time bootstrap seed from legacy OIDC_* env vars
+  const oidcProviderCount = await OidcProviderModel.countDocuments();
+  if (
+    oidcProviderCount === 0 &&
+    env.OIDC_ENABLED &&
+    env.OIDC_ISSUER_URL &&
+    env.OIDC_CLIENT_ID &&
+    env.OIDC_CLIENT_SECRET
+  ) {
+    const slug = slugifyProviderName(env.OIDC_PROVIDER_NAME);
+    await OidcProviderModel.create({
+      slug,
+      name: env.OIDC_PROVIDER_NAME,
+      enabled: true,
+      issuerUrl: env.OIDC_ISSUER_URL,
+      clientId: env.OIDC_CLIENT_ID,
+      clientSecretEncrypted: encryptSecret(env.OIDC_CLIENT_SECRET),
+      redirectUri: env.OIDC_REDIRECT_URI || '',
+      scopes: env.OIDC_SCOPES || 'openid profile email',
+      autoProvision: env.OIDC_AUTO_PROVISION,
+      defaultRole: env.OIDC_DEFAULT_ROLE,
+      groupsClaim: env.OIDC_GROUPS_CLAIM || 'groups',
+      adminGroup: env.OIDC_ADMIN_GROUP || '',
+      operatorGroup: env.OIDC_OPERATOR_GROUP || '',
+    });
+    if (env.OIDC_DISABLE_LOCAL_LOGIN) {
+      await AppSettingsModel.findOneAndUpdate(
+        { key: 'global' },
+        { $set: { 'auth.disableLocalLogin': true, updatedBy: 'system' } },
+      );
+    }
+    logger.info(
+      { slug, providerName: env.OIDC_PROVIDER_NAME },
+      'Seeded initial OIDC provider from environment variables. Future changes can be made in Settings.',
+    );
   }
 }
 

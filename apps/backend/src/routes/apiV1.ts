@@ -6,6 +6,7 @@ import {
   containerIdParamSchema,
   containerLogsQuerySchema,
   containerStatsQuerySchema,
+  createOidcProviderSchema,
   createUserSchema,
   deleteVolumeBodySchema,
   eventsQuerySchema,
@@ -13,12 +14,15 @@ import {
   listContainersQuerySchema,
   loginSchema,
   networkIdParamSchema,
+  oidcProviderSlugParamSchema,
   pruneImagesBodySchema,
   pruneVolumesBodySchema,
   stackNameParamSchema,
+  updateAuthSettingsSchema,
   updateCheckQuerySchema,
   updateConfirmBodySchema,
   updateHostNetworkSchema,
+  updateOidcProviderSchema,
   updateSettingsSchema,
   updateUserSchema,
   userIdParamSchema,
@@ -32,12 +36,23 @@ import {
   updateSettingsController,
 } from '../controllers/adminController.js';
 import {
+  authConfigController,
   changePasswordController,
   csrfController,
   loginController,
   logoutController,
   meController,
+  oidcCallbackController,
+  oidcLoginController,
 } from '../controllers/authController.js';
+import {
+  createOidcProviderController,
+  deleteOidcProviderController,
+  listOidcProvidersController,
+  testOidcProviderController,
+  updateAuthSettingsController,
+  updateOidcProviderController,
+} from '../controllers/oidcController.js';
 import {
   createUserController,
   deleteUserController,
@@ -88,6 +103,69 @@ export const apiV1Router = Router();
 // Public health & CSRF bootstrap
 apiV1Router.get('/health', healthController);
 apiV1Router.get('/auth/csrf', csrfController);
+apiV1Router.get('/auth/config', authConfigController);
+
+// OIDC / SSO Authentication (dynamic multi-provider)
+apiV1Router.get(
+  '/auth/oidc/:slug/login',
+  authRateLimiter,
+  validateRequest({ params: oidcProviderSlugParamSchema }),
+  oidcLoginController,
+);
+apiV1Router.get(
+  '/auth/oidc/:slug/callback',
+  authRateLimiter,
+  validateRequest({ params: oidcProviderSlugParamSchema }),
+  oidcCallbackController,
+);
+
+// OIDC / SSO Provider Management (Admin only — zero restart)
+apiV1Router.get(
+  '/auth/oidc/providers',
+  requireAuth,
+  requireRole('admin'),
+  listOidcProvidersController,
+);
+apiV1Router.post(
+  '/auth/oidc/providers',
+  requireAuth,
+  requireRole('admin'),
+  mutationRateLimiter,
+  validateRequest({ body: createOidcProviderSchema }),
+  createOidcProviderController,
+);
+apiV1Router.patch(
+  '/auth/oidc/providers/:slug',
+  requireAuth,
+  requireRole('admin'),
+  mutationRateLimiter,
+  validateRequest({ params: oidcProviderSlugParamSchema, body: updateOidcProviderSchema }),
+  updateOidcProviderController,
+);
+apiV1Router.delete(
+  '/auth/oidc/providers/:slug',
+  requireAuth,
+  requireRole('admin'),
+  mutationRateLimiter,
+  validateRequest({ params: oidcProviderSlugParamSchema }),
+  deleteOidcProviderController,
+);
+apiV1Router.post(
+  '/auth/oidc/providers/:slug/test',
+  requireAuth,
+  requireRole('admin'),
+  mutationRateLimiter,
+  validateRequest({ params: oidcProviderSlugParamSchema }),
+  testOidcProviderController,
+);
+apiV1Router.patch(
+  '/auth/settings',
+  requireAuth,
+  requireRole('admin'),
+  mutationRateLimiter,
+  validateRequest({ body: updateAuthSettingsSchema }),
+  updateAuthSettingsController,
+);
 
 // Authentication
 apiV1Router.post(

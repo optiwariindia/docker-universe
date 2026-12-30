@@ -6,6 +6,9 @@ export interface UserDocument extends Document {
   email: string;
   passwordHash: string;
   role: UserRole;
+  authProvider: 'local' | 'oidc';
+  oidcProvider?: string | null;
+  oidcSubject?: string | null;
   isActive: boolean;
   lastLoginAt: Date | null;
   createdAt: Date;
@@ -18,6 +21,9 @@ const userSchema = new Schema<UserDocument>(
     email: { type: String, required: true, unique: true, trim: true, lowercase: true },
     passwordHash: { type: String, required: true },
     role: { type: String, enum: ['admin', 'operator', 'viewer'], default: 'viewer', required: true },
+    authProvider: { type: String, enum: ['local', 'oidc'], default: 'local' },
+    oidcProvider: { type: String, default: null, index: true },
+    oidcSubject: { type: String, default: null, index: true },
     isActive: { type: Boolean, default: true },
     lastLoginAt: { type: Date, default: null },
   },
