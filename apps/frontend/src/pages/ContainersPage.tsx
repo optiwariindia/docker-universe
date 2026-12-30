@@ -1,21 +1,39 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Search } from 'lucide-react';
+import {
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
+  Box,
+  LayoutGrid,
+  Network,
+  Search,
+  Table2,
+} from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { ContainerSummary } from '@docker-universe/shared';
 import { formatBytes, formatPercent, formatUptime } from '@docker-universe/shared';
 import { ContainerStateBadge, HealthBadge } from '@/components/common/StatusBadge';
 import { ContainerActionsToolbar } from '@/components/containers/ContainerActionsToolbar';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { useRealtime } from '@/contexts/RealtimeContext';
 import { apiRequest } from '@/lib/api';
+import {
+  sortContainers,
+  type ContainerSortField,
+  type SortDirection,
+} from '@/lib/sorting';
 
 export function ContainersPage(): React.ReactElement {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialState = searchParams.get('state') || 'all';
   const [search, setSearch] = React.useState('');
   const [stateFilter, setStateFilter] = React.useState(initialState);
+  const [viewMode, setViewMode] = React.useState<'cards' | 'table'>('cards');
+  const [sortBy, setSortBy] = React.useState<ContainerSortField>('name');
+  const [sortDir, setSortDir] = React.useState<SortDirection>('asc');
   const { liveStats } = useRealtime();
 
   const containersQuery = useQuery({
@@ -28,7 +46,16 @@ export function ContainersPage(): React.ReactElement {
     },
   });
 
-  const containers = containersQuery.data?.containers ?? [];
+  const containers = React.useMemo(
+    () =>
+      sortContainers(
+        containersQuery.data?.containers ?? [],
+        sortBy,
+        sortDir,
+        liveStats,
+      ),
+    [containersQuery.data?.containers, sortBy, sortDir, liveStats],
+  );
 
   const handleStateChange = (next: string) => {
     setStateFilter(next);
@@ -38,6 +65,11 @@ export function ContainersPage(): React.ReactElement {
       searchParams.set('state', next);
     }
     setSearchParams(searchParams, { replace: true });
+  };
+
+  const handleSortFieldChange = (next: ContainerSortField) => {
+    setSortBy(next);
+    setSortDir(next === 'name' || next === 'state' ? 'asc' : 'desc');
   };
 
   return (
@@ -51,7 +83,7 @@ export function ContainersPage(): React.ReactElement {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-64">
+          <div className="relative w-60">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <Input
               value={search}
@@ -72,41 +104,197 @@ export function ContainersPage(): React.ReactElement {
             <option value="paused">Paused</option>
             <option value="unhealthy">Unhealthy</option>
           </select>
+
+          <div className="flex items-center gap-1">
+            <select
+              aria-label="Sort containers by"
+              value={sortBy}
+              onChange={(e) => handleSortFieldChange(e.target.value as ContainerSortField)}
+              className="h-9 rounded-lg border border-sky-500/20 bg-slate-950/70 px-3 text-sm text-slate-200 focus:outline-none"
+            >
+              <option value="name">Sort: Name</option>
+              <option value="cpu">Sort: CPU Usage</option>
+              <option value="memory">Sort: RAM Usage</option>
+              <option value="state">Sort: Status</option>
+              <option value="uptime">Sort: Uptime</option>
+            </select>
+            <Button
+              type="button"
+              variant="secondary"
+              size="icon"
+              aria-label={`Sort direction: ${sortDir === 'asc' ? 'ascending' : 'descending'}`}
+              title={sortDir === 'asc' ? 'Ascending (click to reverse)' : 'Descending (click to reverse)'}
+              onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+            >
+              {sortDir === 'asc' ? (
+                <ArrowUpNarrowWide className="h-4 w-4" />
+              ) : (
+                <ArrowDownWideNarrow className="h-4 w-4" />
+              )}
+            </Button>
+          </div>
+
+          <div className="flex items-center gap-1 rounded-lg border border-sky-500/20 bg-slate-900/70 p-1">
+            <Button
+              type="button"
+              size="sm"
+              variant={viewMode === 'cards' ? 'default' : 'ghost'}
+              onClick={() => setViewMode('cards')}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Cards
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={viewMode === 'table' ? 'default' : 'ghost'}
+              onClick={() => setViewMode('table')}
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              Table
+            </Button>
+          </div>
         </div>
       </div>
 
-      <Card className="overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-sky-500/15 bg-slate-950/50 text-xs uppercase tracking-wider text-slate-400">
-                <th className="px-4 py-3">Name</th>
-                <th className="px-4 py-3">ID</th>
-                <th className="px-4 py-3">Image</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Health</th>
-                <th className="px-4 py-3">CPU</th>
-                <th className="px-4 py-3">RAM</th>
-                <th className="px-4 py-3">Network</th>
-                <th className="px-4 py-3">Uptime / Status</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {containersQuery.isLoading ? (
-                <tr>
-                  <td colSpan={10} className="px-4 py-10 text-center text-slate-400">
-                    Loading containers...
-                  </td>
+      {containersQuery.isLoading ? (
+        <div className="py-12 text-center text-sm text-slate-400">Loading containers...</div>
+      ) : containers.length === 0 ? (
+        <Card className="p-10 text-center text-sm text-slate-400">
+          No containers matched your filter criteria.
+        </Card>
+      ) : viewMode === 'cards' ? (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {containers.map((c) => {
+            const stats = liveStats[c.id] ?? c.stats;
+            const cpuPct = Math.min(100, Math.max(0, stats?.cpuPercent ?? 0));
+            const memPct = Math.min(100, Math.max(0, stats?.memoryPercent ?? 0));
+
+            return (
+              <div key={c.id} className="glass-card-hover flex flex-col justify-between p-5">
+                <div>
+                  {/* Card Header */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-300">
+                        <Box className="h-5 w-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <Link
+                          to={`/containers/${encodeURIComponent(c.id)}`}
+                          className="block truncate text-base font-semibold text-white hover:text-sky-300 hover:underline"
+                        >
+                          {c.name}
+                        </Link>
+                        <p className="truncate font-mono text-[11px] text-slate-400">
+                          {c.image}:{c.imageTag}
+                        </p>
+                      </div>
+                    </div>
+                    <ContainerStateBadge state={c.state} />
+                  </div>
+
+                  {/* Meta badges */}
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="rounded bg-slate-950/70 px-2 py-0.5 font-mono text-slate-400">
+                      {c.shortId}
+                    </span>
+                    <HealthBadge health={c.health} />
+                    {c.stackName ? (
+                      <Link to={`/stacks/${encodeURIComponent(c.stackName)}`}>
+                        <Badge variant="default">{c.stackName}</Badge>
+                      </Link>
+                    ) : (
+                      <Badge variant="muted">unassigned</Badge>
+                    )}
+                  </div>
+
+                  {/* Telemetry bars */}
+                  <div className="mt-4 space-y-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                    <div>
+                      <div className="mb-1 flex justify-between font-mono text-xs">
+                        <span className="text-slate-400">CPU</span>
+                        <span className="font-semibold text-sky-300">
+                          {formatPercent(stats?.cpuPercent)}
+                        </span>
+                      </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-all"
+                          style={{ width: `${cpuPct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="mb-1 flex justify-between font-mono text-xs">
+                        <span className="text-slate-400">RAM</span>
+                        <span className="font-semibold text-amber-300">
+                          {formatBytes(stats?.memoryUsageBytes)}
+                          {stats?.memoryLimitBytes ? ` (${formatPercent(stats.memoryPercent)})` : ''}
+                        </span>
+                      </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 transition-all"
+                          style={{ width: `${memPct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between border-t border-slate-800/80 pt-2 text-[11px] text-slate-400">
+                      <span className="flex items-center gap-1 truncate">
+                        <Network className="h-3 w-3 shrink-0 text-cyan-400" />
+                        <span className="truncate">
+                          {c.networks.length > 0 ? c.networks.join(', ') : 'none'}
+                        </span>
+                      </span>
+                      <span className="shrink-0 font-mono text-slate-300">
+                        {c.uptimeSeconds !== null ? formatUptime(c.uptimeSeconds) : c.statusText}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Actions footer */}
+                <div className="mt-4 flex items-center justify-between border-t border-slate-800/70 pt-3">
+                  <Link
+                    to={`/containers/${encodeURIComponent(c.id)}`}
+                    className="text-xs font-medium text-sky-400 hover:underline"
+                  >
+                    Inspect details →
+                  </Link>
+                  <ContainerActionsToolbar
+                    containerId={c.id}
+                    containerName={c.name}
+                    state={c.state}
+                    compact
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-sky-500/15 bg-slate-950/50 text-xs uppercase tracking-wider text-slate-400">
+                  <th className="px-4 py-3">Name</th>
+                  <th className="px-4 py-3">ID</th>
+                  <th className="px-4 py-3">Image</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Health</th>
+                  <th className="px-4 py-3">CPU</th>
+                  <th className="px-4 py-3">RAM</th>
+                  <th className="px-4 py-3">Network</th>
+                  <th className="px-4 py-3">Uptime / Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
-              ) : containers.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="px-4 py-10 text-center text-slate-400">
-                    No containers matched your filter criteria.
-                  </td>
-                </tr>
-              ) : (
-                containers.map((c) => {
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {containers.map((c) => {
                   const stats = liveStats[c.id] ?? c.stats;
                   return (
                     <tr key={c.id} className="hover:bg-slate-900/50">
@@ -161,12 +349,12 @@ export function ContainersPage(): React.ReactElement {
                       </td>
                     </tr>
                   );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

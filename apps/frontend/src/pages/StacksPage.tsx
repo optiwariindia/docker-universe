@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Box, Layers, LayoutGrid, Search, Server } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Box, Layers, LayoutGrid, Search, Server } from 'lucide-react';
 import type {
   ContainerSummary,
   NetworkSummary,
@@ -16,11 +16,14 @@ import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { apiRequest } from '@/lib/api';
+import { sortContainers, sortStacks, type SortDirection, type StackSortField } from '@/lib/sorting';
 
 export function StacksPage(): React.ReactElement {
   const [search, setSearch] = React.useState('');
   const [healthFilter, setHealthFilter] = React.useState<'all' | 'healthy' | 'issues'>('all');
   const [viewMode, setViewMode] = React.useState<'3d' | 'cards'>('3d');
+  const [sortBy, setSortBy] = React.useState<StackSortField>('name');
+  const [sortDir, setSortDir] = React.useState<SortDirection>('asc');
 
   const stacksQuery = useQuery({
     queryKey: ['stacks'],
@@ -50,7 +53,7 @@ export function StacksPage(): React.ReactElement {
 
   const filteredStacks = React.useMemo(() => {
     const list = stacksQuery.data?.stacks ?? [];
-    return list.filter((stack) => {
+    const filtered = list.filter((stack) => {
       if (search && !stack.name.toLowerCase().includes(search.toLowerCase())) {
         return false;
       }
@@ -62,16 +65,26 @@ export function StacksPage(): React.ReactElement {
       }
       return true;
     });
-  }, [stacksQuery.data?.stacks, search, healthFilter]);
+    return sortStacks(filtered, sortBy, sortDir);
+  }, [stacksQuery.data?.stacks, search, healthFilter, sortBy, sortDir]);
 
   const unassigned = React.useMemo(() => {
     const list = stacksQuery.data?.unassignedContainers ?? [];
-    if (!search) return list;
-    const q = search.toLowerCase();
-    return list.filter(
-      (c) => c.name.toLowerCase().includes(q) || c.image.toLowerCase().includes(q),
-    );
-  }, [stacksQuery.data?.unassignedContainers, search]);
+    const filtered = search
+      ? list.filter((c) => {
+          const q = search.toLowerCase();
+          return c.name.toLowerCase().includes(q) || c.image.toLowerCase().includes(q);
+        })
+      : list;
+    const containerField =
+      sortBy === 'cpu' || sortBy === 'memory' ? sortBy : 'name';
+    return sortContainers(filtered, containerField, sortDir);
+  }, [stacksQuery.data?.unassignedContainers, search, sortBy, sortDir]);
+
+  const handleSortFieldChange = (next: StackSortField) => {
+    setSortBy(next);
+    setSortDir(next === 'name' ? 'asc' : 'desc');
+  };
 
   const allContainers = containersQuery.data?.containers ?? [];
   const allNetworks = networksQuery.data?.networks ?? [];
@@ -236,6 +249,35 @@ export function StacksPage(): React.ReactElement {
             <option value="healthy">Fully Healthy</option>
             <option value="issues">Degraded / Stopped</option>
           </select>
+
+          <div className="flex items-center gap-1">
+            <select
+              aria-label="Sort stacks by"
+              value={sortBy}
+              onChange={(e) => handleSortFieldChange(e.target.value as StackSortField)}
+              className="h-9 rounded-lg border border-sky-500/20 bg-slate-950/70 px-3 text-sm text-slate-200 focus:outline-none"
+            >
+              <option value="name">Sort: Name</option>
+              <option value="cpu">Sort: CPU Usage</option>
+              <option value="memory">Sort: RAM Usage</option>
+              <option value="containers">Sort: Total Containers</option>
+              <option value="running">Sort: Running Containers</option>
+            </select>
+            <Button
+              type="button"
+              variant="secondary"
+              size="icon"
+              aria-label={`Sort direction: ${sortDir === 'asc' ? 'ascending' : 'descending'}`}
+              title={sortDir === 'asc' ? 'Ascending (click to reverse)' : 'Descending (click to reverse)'}
+              onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+            >
+              {sortDir === 'asc' ? (
+                <ArrowUpNarrowWide className="h-4 w-4" />
+              ) : (
+                <ArrowDownWideNarrow className="h-4 w-4" />
+              )}
+            </Button>
+          </div>
 
           <div className="flex items-center gap-1 rounded-lg border border-sky-500/20 bg-slate-900/70 p-1">
             <Button
