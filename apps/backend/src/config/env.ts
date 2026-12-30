@@ -41,6 +41,7 @@ const envSchema = z.object({
     .optional()
     .transform((v) => v === 'true'),
   HOST_PROC_PATH: z.string().default('/proc'),
+  HOST_NETWORK_INTERFACE: z.string().trim().max(32).optional().default(''),
 
   POLL_STATS_INTERVAL_MS: z.coerce.number().int().min(1000).max(60000).default(3000),
   POLL_CONTAINERS_INTERVAL_MS: z.coerce.number().int().min(2000).max(120000).default(10000),

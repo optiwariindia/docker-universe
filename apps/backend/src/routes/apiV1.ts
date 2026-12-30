@@ -12,6 +12,7 @@ import {
   loginSchema,
   networkIdParamSchema,
   stackNameParamSchema,
+  updateHostNetworkSchema,
   updateSettingsSchema,
   updateUserSchema,
   userIdParamSchema,
@@ -21,6 +22,7 @@ import {
   getSettingsController,
   listAuditLogsController,
   listHostConfigsController,
+  updateHostNetworkController,
   updateSettingsController,
 } from '../controllers/adminController.js';
 import {
@@ -218,6 +220,13 @@ apiV1Router.get(
 // Images, Host Metrics & Events
 apiV1Router.get('/images', requireAuth, listImagesController);
 apiV1Router.get('/host/metrics', requireAuth, hostMetricsController);
+apiV1Router.patch(
+  '/host/network',
+  requireAuth,
+  requireRole('admin'),
+  validateRequest({ body: updateHostNetworkSchema }),
+  updateHostNetworkController,
+);
 apiV1Router.get(
   '/events',
   requireAuth,

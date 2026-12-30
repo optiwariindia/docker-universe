@@ -50,6 +50,7 @@ export function SettingsPage(): React.ReactElement {
     auditRetentionDays: 90,
     enable3DByDefault: true,
     defaultLogTailLines: 200,
+    preferredHostInterface: '',
   });
 
   React.useEffect(() => {
@@ -170,6 +171,20 @@ export function SettingsPage(): React.ReactElement {
                   disabled={!isAdmin}
                   onChange={(e) =>
                     setFormState((s) => ({ ...s, metricsRetentionDays: Number(e.target.value) }))
+                  }
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs text-slate-400">
+                  Primary Host Network Interface (optional override)
+                </label>
+                <Input
+                  value={formState.preferredHostInterface ?? ''}
+                  disabled={!isAdmin}
+                  placeholder="Auto-detect (leave blank, or e.g. eth0, ens33, enp3s0)"
+                  className="font-mono text-xs"
+                  onChange={(e) =>
+                    setFormState((s) => ({ ...s, preferredHostInterface: e.target.value }))
                   }
                 />
               </div>

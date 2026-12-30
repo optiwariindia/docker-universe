@@ -68,6 +68,15 @@ export const eventsQuerySchema = z.object({
   type: z.enum(['all', 'container', 'network', 'volume', 'image', 'daemon']).default('all'),
 });
 
+export const hostInterfaceNameSchema = z
+  .string()
+  .trim()
+  .max(32, 'Interface name must be 32 characters or fewer')
+  .regex(
+    /^[a-zA-Z0-9_.:-]*$/,
+    'Interface name may only contain letters, numbers, dots, colons, underscores, and hyphens',
+  );
+
 export const updateSettingsSchema = z.object({
   monitoring: z.object({
     statsIntervalMs: z.number().int().min(1000).max(60000),
@@ -77,7 +86,12 @@ export const updateSettingsSchema = z.object({
     auditRetentionDays: z.number().int().min(7).max(365),
     enable3DByDefault: z.boolean(),
     defaultLogTailLines: z.number().int().min(50).max(1000),
+    preferredHostInterface: hostInterfaceNameSchema.optional(),
   }),
+});
+
+export const updateHostNetworkSchema = z.object({
+  interfaceName: hostInterfaceNameSchema.nullable(),
 });
 
 export const createHostConfigSchema = z.object({

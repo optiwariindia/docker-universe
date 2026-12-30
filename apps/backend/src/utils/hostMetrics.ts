@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { HostMetrics, HostNetworkInterface } from '@docker-universe/shared';
+import type { HostMetrics } from '@docker-universe/shared';
 import { env } from '../config/env.js';
+import { readProcNetworkSnapshot, resolveHostNetworkInterfaces } from './hostNetwork.js';
 
 interface CpuSample {
   idle: number;
@@ -10,6 +11,16 @@ interface CpuSample {
 }
 
 let previousCpuSample: CpuSample | null = null;
+let preferredHostInterfaceOverride: string | null = env.HOST_NETWORK_INTERFACE || null;
+
+export function setPreferredHostInterface(interfaceName: string | null | undefined): void {
+  const cleaned = interfaceName?.trim();
+  preferredHostInterfaceOverride = cleaned && cleaned.length > 0 ? cleaned : null;
+}
+
+export function getPreferredHostInterface(): string | null {
+  return preferredHostInterfaceOverride;
+}
 
 async function readProcCpuSample(): Promise<CpuSample | null> {
   try {
@@ -144,30 +155,6 @@ async function getHostUptimeSeconds(): Promise<number> {
   return Math.floor(os.uptime());
 }
 
-function getNetworkInterfaces(): HostNetworkInterface[] {
-  const raw = os.networkInterfaces();
-  const result: HostNetworkInterface[] = [];
-
-  for (const [name, addrs] of Object.entries(raw)) {
-    if (!addrs || addrs.length === 0) continue;
-    const ipv4: string[] = [];
-    const ipv6: string[] = [];
-    let mac = '';
-    let internal = true;
-
-    for (const addr of addrs) {
-      if (addr.family === 'IPv4') ipv4.push(addr.address);
-      if (addr.family === 'IPv6') ipv6.push(addr.address);
-      if (addr.mac && addr.mac !== '00:00:00:00:00:00') mac = addr.mac;
-      if (!addr.internal) internal = false;
-    }
-
-    result.push({ name, ipv4, ipv6, mac: mac || '00:00:00:00:00:00', internal });
-  }
-
-  return result;
-}
-
 export interface DockerEngineMetadata {
   dockerVersion: string;
   dockerApiVersion: string;
@@ -181,12 +168,19 @@ export async function collectHostMetrics(
   hostId: string,
   dockerMeta: DockerEngineMetadata,
 ): Promise<HostMetrics> {
-  const [cpuUsagePercent, mem, disk, uptimeSeconds] = await Promise.all([
+  const [cpuUsagePercent, mem, disk, uptimeSeconds, procNet] = await Promise.all([
     getHostCpuUsagePercent(),
     getHostMemoryStats(),
     getHostDiskStats('/'),
     getHostUptimeSeconds(),
+    readProcNetworkSnapshot(env.HOST_PROC_PATH),
   ]);
+
+  const resolvedNet = resolveHostNetworkInterfaces(
+    os.networkInterfaces(),
+    procNet,
+    preferredHostInterfaceOverride,
+  );
 
   const load = os.loadavg();
   const loadAverage: [number, number, number] = [
@@ -195,10 +189,16 @@ export async function collectHostMetrics(
     Number((load[2] ?? 0).toFixed(2)),
   ];
 
+  const netNote = resolvedNet.usedHostProc
+    ? ` Host interfaces read from ${env.HOST_PROC_PATH}/1/net (IPv4 requires network_mode: host).`
+    : env.HOST_PROC_PATH !== '/proc'
+      ? ' Container bridge namespace detected for interfaces; select/specify the primary host interface manually if needed.'
+      : '';
+
   const procNote =
     env.HOST_PROC_PATH !== '/proc'
-      ? `Host CPU/RAM/uptime read from mounted ${env.HOST_PROC_PATH}; disk capacity measured on host root filesystem (separate from container writable layers).`
-      : 'Host CPU/RAM/disk measured at host OS level (clearly separated from Docker container writable layers).';
+      ? `Host CPU/RAM/uptime read from mounted ${env.HOST_PROC_PATH}; disk capacity measured on host root filesystem (separate from container writable layers).${netNote}`
+      : `Host CPU/RAM/disk measured at host OS level (clearly separated from Docker container writable layers).${netNote}`;
 
   return {
     hostId,
@@ -217,7 +217,9 @@ export async function collectHostMetrics(
     diskUsagePercent: disk.usagePercent,
     diskMountPath: disk.mountPath,
     uptimeSeconds,
-    networkInterfaces: getNetworkInterfaces(),
+    networkInterfaces: resolvedNet.interfaces,
+    primaryNetworkInterface: resolvedNet.primaryInterface,
+    primaryNetworkSource: resolvedNet.primarySource,
     dockerVersion: dockerMeta.dockerVersion,
     dockerApiVersion: dockerMeta.dockerApiVersion,
     kernelVersion: dockerMeta.kernelVersion || os.release(),

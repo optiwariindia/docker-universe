@@ -20,6 +20,7 @@ const appSettingsSchema = new Schema<AppSettingsDocument>(
       auditRetentionDays: { type: Number, default: 90 },
       enable3DByDefault: { type: Boolean, default: true },
       defaultLogTailLines: { type: Number, default: 200 },
+      preferredHostInterface: { type: String, default: '' },
     },
     updatedBy: { type: String, default: 'system' },
   },

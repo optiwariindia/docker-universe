@@ -4,6 +4,8 @@ import { env } from '../config/env.js';
 import { AppSettingsModel } from '../models/AppSettings.js';
 import { DockerHostModel } from '../models/DockerHost.js';
 import { listAuditLogs, recordAuditLog } from '../services/auth/AuditService.js';
+import { dockerAdapter } from '../services/docker/index.js';
+import { getPreferredHostInterface, setPreferredHostInterface } from '../utils/hostMetrics.js';
 
 export async function getSettingsController(
   _req: Request,
@@ -22,6 +24,7 @@ export async function getSettingsController(
           auditRetentionDays: env.AUDIT_RETENTION_DAYS,
           enable3DByDefault: true,
           defaultLogTailLines: 200,
+          preferredHostInterface: getPreferredHostInterface() ?? '',
         },
         updatedAt: new Date().toISOString(),
         updatedBy: 'system',
@@ -40,6 +43,7 @@ export async function getSettingsController(
         auditRetentionDays: env.AUDIT_RETENTION_DAYS,
         enable3DByDefault: true,
         defaultLogTailLines: 200,
+        preferredHostInterface: getPreferredHostInterface() ?? '',
       },
       updatedAt: doc?.updatedAt?.toISOString() ?? new Date().toISOString(),
       updatedBy: doc?.updatedBy ?? 'system',
@@ -55,7 +59,9 @@ export async function updateSettingsController(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const { monitoring } = req.body as { monitoring: Record<string, unknown> };
+    const { monitoring } = req.body as {
+      monitoring: Record<string, unknown> & { preferredHostInterface?: string };
+    };
     const updatedBy = req.user?.username ?? 'system';
 
     const doc = await AppSettingsModel.findOneAndUpdate(
@@ -63,6 +69,10 @@ export async function updateSettingsController(
       { $set: { monitoring, updatedBy } },
       { new: true, upsert: true },
     );
+
+    if (monitoring.preferredHostInterface !== undefined) {
+      setPreferredHostInterface(monitoring.preferredHostInterface || null);
+    }
 
     if (req.user) {
       await recordAuditLog({
@@ -84,6 +94,59 @@ export async function updateSettingsController(
       monitoring: doc.monitoring,
       updatedAt: doc.updatedAt.toISOString(),
       updatedBy: doc.updatedBy,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateHostNetworkController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const { interfaceName } = req.body as { interfaceName: string | null };
+    const normalized = interfaceName?.trim() || '';
+    const updatedBy = req.user?.username ?? 'system';
+
+    setPreferredHostInterface(normalized || null);
+
+    if (isDatabaseConnected()) {
+      await AppSettingsModel.findOneAndUpdate(
+        { key: 'global' },
+        {
+          $set: {
+            'monitoring.preferredHostInterface': normalized,
+            updatedBy,
+          },
+        },
+        { new: true, upsert: true },
+      );
+    }
+
+    if (req.user) {
+      await recordAuditLog({
+        userId: req.user.sub,
+        username: req.user.username,
+        role: req.user.role,
+        action: 'host.network.update',
+        targetType: 'host',
+        targetId: dockerAdapter.hostId,
+        targetName: normalized || 'auto-detect',
+        status: 'success',
+        details: normalized
+          ? `Set primary host network interface override to '${normalized}'`
+          : 'Reset primary host network interface to automatic detection',
+        ipAddress: req.ip || '',
+      });
+    }
+
+    const metrics = await dockerAdapter.getHostMetrics();
+    res.json({
+      ok: true,
+      preferredHostInterface: normalized || null,
+      metrics,
     });
   } catch (err) {
     next(err);

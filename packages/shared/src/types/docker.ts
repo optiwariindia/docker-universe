@@ -223,12 +223,23 @@ export interface ImageSummary {
   labels: Record<string, string>;
 }
 
+export type HostNetworkInterfaceKind = 'physical' | 'virtual' | 'loopback';
+
+export type HostNetworkSource = 'os' | 'host-proc' | 'manual';
+
+export type PrimaryNetworkSource = 'auto-route' | 'auto-heuristic' | 'manual' | 'unknown';
+
 export interface HostNetworkInterface {
   name: string;
   ipv4: string[];
   ipv6: string[];
   mac: string;
   internal: boolean;
+  isPrimary?: boolean;
+  kind?: HostNetworkInterfaceKind;
+  source?: HostNetworkSource;
+  rxBytes?: number;
+  txBytes?: number;
 }
 
 export interface HostMetrics {
@@ -249,6 +260,8 @@ export interface HostMetrics {
   diskMountPath: string;
   uptimeSeconds: number;
   networkInterfaces: HostNetworkInterface[];
+  primaryNetworkInterface?: string | null;
+  primaryNetworkSource?: PrimaryNetworkSource;
   dockerVersion: string;
   dockerApiVersion: string;
   kernelVersion: string;

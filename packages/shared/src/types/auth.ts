@@ -64,6 +64,7 @@ export interface MonitoringPreferences {
   auditRetentionDays: number;
   enable3DByDefault: boolean;
   defaultLogTailLines: number;
+  preferredHostInterface?: string;
 }
 
 export interface AppSettings {

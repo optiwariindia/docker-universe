@@ -8,6 +8,7 @@ import { AppSettingsModel } from '../../models/AppSettings.js';
 import { DockerHostModel } from '../../models/DockerHost.js';
 import { type UserDocument, UserModel } from '../../models/User.js';
 import { UnauthorizedError } from '../../utils/errors.js';
+import { setPreferredHostInterface } from '../../utils/hostMetrics.js';
 
 export function toUserProfile(userDoc: UserDocument): UserProfile {
   return {
@@ -101,9 +102,13 @@ export async function bootstrapDatabaseDefaults(): Promise<void> {
         auditRetentionDays: env.AUDIT_RETENTION_DAYS,
         enable3DByDefault: true,
         defaultLogTailLines: 200,
+        preferredHostInterface: env.HOST_NETWORK_INTERFACE || '',
       },
       updatedBy: 'system',
     });
+    setPreferredHostInterface(env.HOST_NETWORK_INTERFACE || null);
+  } else if (settingsExists.monitoring?.preferredHostInterface) {
+    setPreferredHostInterface(settingsExists.monitoring.preferredHostInterface);
   }
 
   const defaultHostExists = await DockerHostModel.findOne({ hostId: 'local-docker' });
