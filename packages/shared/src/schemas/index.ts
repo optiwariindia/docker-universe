@@ -139,3 +139,50 @@ export const changePasswordSchema = z.object({
   currentPassword: z.string().min(6).max(128),
   newPassword: z.string().min(8).max(128),
 });
+
+export const imageUpdateBodySchema = z.object({
+  imageRef: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .regex(/^[a-zA-Z0-9._/:@-]+$/, 'Invalid Docker image reference'),
+  confirm: z.boolean().optional(),
+});
+
+export const updateCheckQuerySchema = z.object({
+  force: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true' || v === '1'),
+});
+
+export const updateConfirmBodySchema = z.object({
+  confirm: z.boolean().optional(),
+});
+
+export const pruneImagesBodySchema = z.object({
+  confirm: z.boolean().optional(),
+  danglingOnly: z.boolean().default(true),
+});
+
+export const pruneVolumesBodySchema = z.object({
+  confirm: z.boolean().optional(),
+  confirmPhrase: z.string().trim().optional(),
+  names: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(255)
+        .regex(/^[a-zA-Z0-9_.-]+$/, 'Invalid volume name'),
+    )
+    .max(200)
+    .optional(),
+});
+
+export const deleteVolumeBodySchema = z.object({
+  confirm: z.boolean().optional(),
+  confirmName: z.string().trim().min(1).max(255).optional(),
+});

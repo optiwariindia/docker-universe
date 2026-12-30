@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import Docker from 'dockerode';
@@ -17,10 +18,15 @@ import type {
   HostInfo,
   HostMetrics,
   ImageSummary,
+  ImageUpdateInfo,
+  ImageUpdateResult,
   NetworkContainerEndpoint,
   NetworkDetail,
   NetworkIpamConfig,
   NetworkSummary,
+  PruneImagesResult,
+  PruneVolumesResult,
+  UpdateExecutionItemResult,
   VolumeContainerMount,
   VolumeDetail,
   VolumeSummary,
@@ -41,6 +47,7 @@ import {
   DockerUnavailableError,
   NotFoundError,
   ReadOnlyDockerProxyError,
+  ValidationError,
 } from '../../utils/errors.js';
 import { collectHostMetrics } from '../../utils/hostMetrics.js';
 import type { DockerAdapter, LogQueryOptions } from './DockerAdapter.js';
@@ -833,6 +840,400 @@ export class DockerodeAdapter implements DockerAdapter {
       });
     } catch (err) {
       return normalizeError(err, 'Images');
+    }
+  }
+
+  async pruneImages(danglingOnly = true): Promise<PruneImagesResult> {
+    if (this.readOnly) {
+      throw new ReadOnlyDockerProxyError('image.prune');
+    }
+
+    try {
+      const filters = danglingOnly
+        ? { dangling: { true: true } }
+        : { dangling: { false: true } };
+
+      const result = (await this.docker.pruneImages({
+        filters: JSON.stringify(filters) as unknown as Record<string, unknown>,
+      })) as unknown as {
+        ImagesDeleted?: Array<{ Deleted?: string; Untagged?: string }>;
+        SpaceReclaimed?: number;
+      };
+
+      const deletedIds = (result.ImagesDeleted ?? [])
+        .map((entry) => entry.Deleted ?? entry.Untagged ?? '')
+        .filter(Boolean);
+      const spaceReclaimedBytes = result.SpaceReclaimed ?? 0;
+
+      return {
+        ok: true,
+        danglingOnly,
+        deletedCount: deletedIds.length,
+        deletedIds,
+        spaceReclaimedBytes,
+        message:
+          deletedIds.length > 0
+            ? `Removed ${deletedIds.length} unused image entr${deletedIds.length === 1 ? 'y' : 'ies'}.`
+            : 'No unused images eligible for removal.',
+      };
+    } catch (err) {
+      return normalizeError(err, 'Image prune');
+    }
+  }
+
+  async removeVolume(name: string): Promise<void> {
+    if (this.readOnly) {
+      throw new ReadOnlyDockerProxyError('volume.delete');
+    }
+
+    const detail = await this.inspectVolume(name);
+    if (detail.associatedContainersCount > 0) {
+      throw new ValidationError(
+        `Refusing to delete volume '${name}': still mounted by ${detail.associatedContainerNames.join(', ')}.`,
+      );
+    }
+
+    try {
+      await this.docker.getVolume(name).remove({ force: false });
+    } catch (err) {
+      return normalizeError(err, 'Volume', name);
+    }
+  }
+
+  async pruneUnusedVolumes(names?: string[]): Promise<PruneVolumesResult> {
+    if (this.readOnly) {
+      throw new ReadOnlyDockerProxyError('volume.prune');
+    }
+
+    const allVolumes = await this.listVolumes();
+    const volumeMap = new Map(allVolumes.map((v) => [v.name, v]));
+
+    const candidates =
+      names && names.length > 0
+        ? names
+        : allVolumes.filter((v) => v.associatedContainersCount === 0).map((v) => v.name);
+
+    const results: PruneVolumesResult['results'] = [];
+
+    for (const volName of candidates) {
+      const vol = volumeMap.get(volName);
+      if (!vol) {
+        results.push({ name: volName, status: 'skipped', message: 'Volume not found.' });
+        continue;
+      }
+      if (vol.associatedContainersCount > 0) {
+        results.push({
+          name: volName,
+          status: 'skipped',
+          message: `Mounted by ${vol.associatedContainerNames.join(', ')} — skipped.`,
+        });
+        continue;
+      }
+
+      try {
+        await this.docker.getVolume(volName).remove({ force: false });
+        results.push({ name: volName, status: 'deleted', message: 'Unused volume removed.' });
+      } catch (err) {
+        results.push({
+          name: volName,
+          status: 'failed',
+          message: err instanceof Error ? err.message : 'Failed to remove volume.',
+        });
+      }
+    }
+
+    const deletedCount = results.filter((r) => r.status === 'deleted').length;
+    const skippedCount = results.filter((r) => r.status === 'skipped').length;
+    const failedCount = results.filter((r) => r.status === 'failed').length;
+
+    return {
+      ok: failedCount === 0,
+      deletedCount,
+      skippedCount,
+      failedCount,
+      results,
+      message: `Removed ${deletedCount} unused volume${deletedCount === 1 ? '' : 's'} (${skippedCount} skipped, ${failedCount} failed).`,
+    };
+  }
+
+  async checkImageUpdate(imageRef: string, localImageId?: string): Promise<ImageUpdateInfo> {
+    const checkedAt = new Date().toISOString();
+    const cleanedRef = imageRef.trim();
+
+    if (!cleanedRef || cleanedRef === '<none>:<none>' || cleanedRef.startsWith('sha256:')) {
+      return {
+        imageId: localImageId ?? cleanedRef,
+        imageRef: cleanedRef || '<none>:<none>',
+        localDigest: null,
+        remoteDigest: null,
+        status: 'local-only',
+        checkedAt,
+        error: 'Untagged or digest-only image cannot be checked against a registry tag.',
+      };
+    }
+
+    let resolvedImageId = localImageId ?? '';
+    let localDigests: string[] = [];
+
+    try {
+      const localInfo = await this.docker.getImage(localImageId || cleanedRef).inspect();
+      resolvedImageId = localInfo.Id;
+      localDigests = (localInfo.RepoDigests ?? [])
+        .map((entry) => entry.split('@')[1] ?? '')
+        .filter((d) => d.startsWith('sha256:'));
+    } catch (err) {
+      return {
+        imageId: resolvedImageId,
+        imageRef: cleanedRef,
+        localDigest: null,
+        remoteDigest: null,
+        status: 'error',
+        checkedAt,
+        error: err instanceof Error ? err.message : 'Unable to inspect local image',
+      };
+    }
+
+    if (localDigests.length === 0) {
+      return {
+        imageId: resolvedImageId,
+        imageRef: cleanedRef,
+        localDigest: null,
+        remoteDigest: null,
+        status: 'local-only',
+        checkedAt,
+        error: 'Locally built image has no registry RepoDigest.',
+      };
+    }
+
+    try {
+      const remoteData = await new Promise<{ Descriptor?: { digest?: string } }>((resolve, reject) => {
+        this.docker.modem.dial(
+          {
+            path: `/distribution/${encodeURIComponent(cleanedRef)}/json`,
+            method: 'GET',
+            statusCodes: {
+              200: true,
+              401: 'Registry authentication required',
+              403: 'Distribution API blocked by registry or socket proxy',
+              404: 'Image tag not found in registry',
+              429: 'Registry rate limit exceeded',
+              500: 'Registry error',
+            },
+          },
+          (err: Error | null, data: unknown) => {
+            if (err) {
+              reject(err);
+              return;
+            }
+            resolve((data as { Descriptor?: { digest?: string } }) ?? {});
+          },
+        );
+      });
+
+      const remoteDigest = remoteData.Descriptor?.digest ?? null;
+      if (!remoteDigest) {
+        return {
+          imageId: resolvedImageId,
+          imageRef: cleanedRef,
+          localDigest: localDigests[0] ?? null,
+          remoteDigest: null,
+          status: 'unknown',
+          checkedAt,
+          error: 'Registry did not return a manifest digest.',
+        };
+      }
+
+      const isUpToDate = localDigests.includes(remoteDigest);
+      return {
+        imageId: resolvedImageId,
+        imageRef: cleanedRef,
+        localDigest: localDigests[0] ?? null,
+        remoteDigest,
+        status: isUpToDate ? 'up-to-date' : 'update-available',
+        checkedAt,
+      };
+    } catch (err) {
+      return {
+        imageId: resolvedImageId,
+        imageRef: cleanedRef,
+        localDigest: localDigests[0] ?? null,
+        remoteDigest: null,
+        status: 'error',
+        checkedAt,
+        error: err instanceof Error ? err.message : 'Unable to query registry manifest',
+      };
+    }
+  }
+
+  async pullImage(imageRef: string): Promise<ImageUpdateResult> {
+    if (this.readOnly) {
+      throw new ReadOnlyDockerProxyError('image.pull');
+    }
+
+    try {
+      const prevImageId = await this.docker
+        .getImage(imageRef)
+        .inspect()
+        .then((i) => i.Id)
+        .catch(() => null);
+
+      const stream = await this.docker.pull(imageRef);
+      await new Promise<void>((resolve, reject) => {
+        this.docker.modem.followProgress(stream, (err: Error | null) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
+
+      const nextInfo = await this.docker.getImage(imageRef).inspect();
+      const updated = prevImageId !== nextInfo.Id;
+      return {
+        ok: true,
+        imageRef,
+        imageId: nextInfo.Id,
+        updated,
+        message: updated
+          ? `Pulled newer image for '${imageRef}'.`
+          : `Image '${imageRef}' is already up to date.`,
+      };
+    } catch (err) {
+      return normalizeError(err, 'Image', imageRef);
+    }
+  }
+
+  async updateContainer(id: string): Promise<UpdateExecutionItemResult> {
+    if (this.readOnly) {
+      throw new ReadOnlyDockerProxyError('container.update');
+    }
+
+    const oldContainer = this.docker.getContainer(id);
+    const info = await oldContainer.inspect().catch((err) => normalizeError(err, 'Container', id));
+    const cleanName = (info.Name || info.Id.slice(0, 12)).replace(/^\//, '');
+    const imageRef = info.Config?.Image || '';
+
+    // Prevent Docker Universe from killing itself mid-request
+    const selfHost = os.hostname();
+    if (
+      selfHost &&
+      (info.Id.startsWith(selfHost) || info.Config?.Hostname === selfHost)
+    ) {
+      return {
+        containerId: info.Id,
+        name: cleanName,
+        imageRef,
+        status: 'skipped',
+        message:
+          'Cannot self-update the running Docker Universe container. Run docker compose pull && docker compose up -d on the host.',
+      };
+    }
+
+    if (!imageRef || imageRef.startsWith('sha256:')) {
+      return {
+        containerId: info.Id,
+        name: cleanName,
+        imageRef: imageRef || 'unknown',
+        status: 'skipped',
+        message: 'Container does not reference a mutable registry image tag.',
+      };
+    }
+
+    const pullResult = await this.pullImage(imageRef);
+    if (pullResult.imageId === info.Image) {
+      return {
+        containerId: info.Id,
+        name: cleanName,
+        imageRef,
+        status: 'up-to-date',
+        newImageId: pullResult.imageId,
+        message: 'Container is already running the latest image.',
+      };
+    }
+
+    const wasRunning = Boolean(info.State?.Running);
+    const wasPaused = Boolean(info.State?.Paused);
+    const backupName = `${cleanName}-du-backup-${Date.now()}`;
+    const networkEntries = Object.entries(info.NetworkSettings?.Networks ?? {});
+    const primaryNet = networkEntries[0];
+    const secondaryNets = networkEntries.slice(1);
+
+    const hostConfig = { ...(info.HostConfig ?? {}) } as Docker.HostConfig & {
+      ContainerIDFile?: string;
+    };
+    delete hostConfig.ContainerIDFile;
+
+    const createOptions: Docker.ContainerCreateOptions = {
+      name: cleanName,
+      ...info.Config,
+      Image: imageRef,
+      HostConfig: hostConfig,
+      ...(primaryNet
+        ? {
+            NetworkingConfig: {
+              EndpointsConfig: {
+                [primaryNet[0]]: {
+                  Aliases: primaryNet[1].Aliases ?? undefined,
+                  IPAMConfig: primaryNet[1].IPAMConfig ?? undefined,
+                },
+              },
+            },
+          }
+        : {}),
+    };
+
+    let renamed = false;
+    let createdNew: Docker.Container | null = null;
+
+    try {
+      if (wasRunning || wasPaused) {
+        await oldContainer.stop({ t: 10 });
+      }
+      await oldContainer.rename({ name: backupName });
+      renamed = true;
+
+      createdNew = await this.docker.createContainer(createOptions);
+
+      for (const [netName, netConfig] of secondaryNets) {
+        await this.docker.getNetwork(netName).connect({
+          Container: createdNew.id,
+          EndpointConfig: {
+            Aliases: netConfig.Aliases ?? undefined,
+            IPAMConfig: netConfig.IPAMConfig ?? undefined,
+          },
+        });
+      }
+
+      if (wasRunning) {
+        await createdNew.start();
+      }
+
+      // Only delete backup after new container starts cleanly; never delete volumes
+      await oldContainer.remove({ force: false, v: false });
+
+      return {
+        containerId: info.Id,
+        name: cleanName,
+        imageRef,
+        status: 'updated',
+        newContainerId: createdNew.id,
+        newImageId: pullResult.imageId,
+        message: 'Container recreated successfully on the latest image.',
+      };
+    } catch (err) {
+      logger.error({ err, container: cleanName }, 'Container update failed; attempting rollback');
+      try {
+        if (createdNew) {
+          await createdNew.remove({ force: true, v: false }).catch(() => undefined);
+        }
+        if (renamed) {
+          await oldContainer.rename({ name: cleanName });
+        }
+        if (wasRunning) {
+          await oldContainer.start().catch(() => undefined);
+        }
+      } catch (rollbackErr) {
+        logger.error({ rollbackErr, container: cleanName }, 'Rollback encountered an error');
+      }
+      return normalizeError(err, 'Container update', cleanName);
     }
   }
 

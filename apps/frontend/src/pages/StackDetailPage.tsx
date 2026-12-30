@@ -1,25 +1,80 @@
 import * as React from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, HardDrive, Layers, Network, Server, Table2 } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ArrowLeft,
+  ArrowUpCircle,
+  HardDrive,
+  Layers,
+  Network,
+  RefreshCw,
+  Server,
+  Table2,
+} from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
-import type { StackDetail } from '@docker-universe/shared';
+import type {
+  StackDetail,
+  StackUpdateCheck,
+  StackUpdateResult,
+} from '@docker-universe/shared';
 import { formatBytes, formatPercent } from '@docker-universe/shared';
 import { ContainerStateBadge, HealthBadge } from '@/components/common/StatusBadge';
 import { StackRackScene } from '@/components/stacks/StackRackScene';
+import { ConfirmUpdateDialog, UpdateStatusBadge } from '@/components/updates/UpdateControls';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
-import { apiRequest } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
+import { apiRequest, ApiError } from '@/lib/api';
 
 export function StackDetailPage(): React.ReactElement {
   const { name = '' } = useParams();
+  const queryClient = useQueryClient();
+  const { canManageContainers } = useAuth();
   const [viewMode, setViewMode] = React.useState<'3d' | 'table'>('3d');
+  const [updateCheck, setUpdateCheck] = React.useState<StackUpdateCheck | null>(null);
+  const [confirmStackUpdate, setConfirmStackUpdate] = React.useState(false);
+  const [updateResult, setUpdateResult] = React.useState<StackUpdateResult | null>(null);
+  const [updateError, setUpdateError] = React.useState<string | null>(null);
 
   const stackQuery = useQuery({
     queryKey: ['stack', name],
     queryFn: () => apiRequest<StackDetail>(`/stacks/${encodeURIComponent(name)}`),
     enabled: Boolean(name),
     refetchInterval: 10_000,
+  });
+
+  const checkStackMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<StackUpdateCheck>(`/stacks/${encodeURIComponent(name)}/updates?force=true`),
+    onSuccess: (res) => {
+      setUpdateCheck(res);
+      setUpdateError(null);
+    },
+    onError: (err) => {
+      setUpdateError(err instanceof ApiError ? err.message : 'Failed to check stack updates');
+    },
+  });
+
+  const updateStackMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<StackUpdateResult>(`/stacks/${encodeURIComponent(name)}/update`, {
+        method: 'POST',
+        body: JSON.stringify({ confirm: true }),
+      }),
+    onSuccess: (res) => {
+      setConfirmStackUpdate(false);
+      setUpdateResult(res);
+      setUpdateError(null);
+      void queryClient.invalidateQueries({ queryKey: ['stack', name] });
+      void queryClient.invalidateQueries({ queryKey: ['stacks'] });
+      void queryClient.invalidateQueries({ queryKey: ['containers'] });
+      void queryClient.invalidateQueries({ queryKey: ['overview'] });
+      void checkStackMutation.mutateAsync().catch(() => undefined);
+    },
+    onError: (err) => {
+      setConfirmStackUpdate(false);
+      setUpdateError(err instanceof ApiError ? err.message : 'Failed to update stack');
+    },
   });
 
   if (stackQuery.isLoading) {
@@ -47,12 +102,19 @@ export function StackDetailPage(): React.ReactElement {
             <ArrowLeft className="h-3.5 w-3.5" />
             Back to Stacks
           </Link>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Layers className="h-6 w-6 text-sky-400" />
             <h1 className="text-2xl font-bold text-white">{stack.name}</h1>
             <Badge variant={stack.unhealthyCount > 0 ? 'danger' : 'success'}>
               {stack.runningCount}/{stack.containerCount} running
             </Badge>
+            {updateCheck && (
+              <Badge variant={updateCheck.updatesAvailable > 0 ? 'warning' : 'success'}>
+                {updateCheck.updatesAvailable > 0
+                  ? `${updateCheck.updatesAvailable} update${updateCheck.updatesAvailable === 1 ? '' : 's'} available`
+                  : 'All up to date'}
+              </Badge>
+            )}
           </div>
           {stack.workingDir && (
             <p className="mt-1 font-mono text-xs text-slate-400">
@@ -61,27 +123,102 @@ export function StackDetailPage(): React.ReactElement {
           )}
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg border border-sky-500/20 bg-slate-900/70 p-1">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             size="sm"
-            variant={viewMode === '3d' ? 'default' : 'ghost'}
-            onClick={() => setViewMode('3d')}
+            variant="outline"
+            disabled={checkStackMutation.isPending}
+            onClick={() => {
+              setUpdateError(null);
+              setUpdateResult(null);
+              checkStackMutation.mutate();
+            }}
           >
-            <Server className="h-3.5 w-3.5" />
-            3D Rack
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${checkStackMutation.isPending ? 'animate-spin' : ''}`}
+            />
+            {checkStackMutation.isPending ? 'Checking...' : 'Check Stack Updates'}
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={viewMode === 'table' ? 'default' : 'ghost'}
-            onClick={() => setViewMode('table')}
-          >
-            <Table2 className="h-3.5 w-3.5" />
-            Table View
-          </Button>
+          {canManageContainers && (updateCheck?.updatesAvailable ?? 0) > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="warning"
+              disabled={updateStackMutation.isPending}
+              onClick={() => setConfirmStackUpdate(true)}
+            >
+              <ArrowUpCircle className="h-3.5 w-3.5" />
+              Update Stack
+            </Button>
+          )}
+
+          <div className="flex items-center gap-1 rounded-lg border border-sky-500/20 bg-slate-900/70 p-1">
+            <Button
+              type="button"
+              size="sm"
+              variant={viewMode === '3d' ? 'default' : 'ghost'}
+              onClick={() => setViewMode('3d')}
+            >
+              <Server className="h-3.5 w-3.5" />
+              3D Rack
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={viewMode === 'table' ? 'default' : 'ghost'}
+              onClick={() => setViewMode('table')}
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              Table View
+            </Button>
+          </div>
         </div>
       </div>
+
+      {updateError && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+          {updateError}
+        </div>
+      )}
+
+      {updateResult && (
+        <div className="rounded-xl border border-sky-500/25 bg-slate-950/70 p-4 text-xs">
+          <div className="font-semibold text-white">
+            Stack Update Summary: {updateResult.updatedCount} updated,{' '}
+            {updateResult.skippedCount} skipped/up-to-date, {updateResult.failedCount} failed
+          </div>
+          <div className="mt-2 space-y-1 font-mono">
+            {updateResult.results.map((r) => (
+              <div key={r.containerId} className="flex items-center justify-between gap-3">
+                <span className="text-slate-200">{r.name}</span>
+                <span
+                  className={
+                    r.status === 'updated'
+                      ? 'text-emerald-300'
+                      : r.status === 'failed'
+                        ? 'text-rose-300'
+                        : 'text-slate-400'
+                  }
+                >
+                  [{r.status}] {r.message}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <ConfirmUpdateDialog
+        open={confirmStackUpdate}
+        onOpenChange={setConfirmStackUpdate}
+        title="Update Entire Stack"
+        targetLabel={`${stack.name} (${updateCheck?.updatesAvailable ?? 0} outdated)`}
+        description="Sequentially pulls newer images and recreates each outdated container in this stack with preserved env vars, ports, mounts, and networks. Volumes are preserved, and failed containers roll back automatically."
+        confirmLabel="Update Stack Now"
+        isLoading={updateStackMutation.isPending}
+        onConfirm={() => updateStackMutation.mutate()}
+      />
 
       {/* Stack metrics */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -147,41 +284,52 @@ export function StackDetailPage(): React.ReactElement {
                   <th className="py-2.5 pr-4">Image</th>
                   <th className="py-2.5 pr-4">State</th>
                   <th className="py-2.5 pr-4">Health</th>
+                  <th className="py-2.5 pr-4">Updates</th>
                   <th className="py-2.5 pr-4">CPU</th>
                   <th className="py-2.5">RAM</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {stack.containers.map((c) => (
-                  <tr key={c.id} className="hover:bg-slate-900/50">
-                    <td className="py-2.5 pr-4 font-medium">
-                      <Link
-                        to={`/containers/${encodeURIComponent(c.id)}`}
-                        className="text-sky-300 hover:underline"
-                      >
-                        {c.name}
-                      </Link>
-                    </td>
-                    <td className="py-2.5 pr-4 font-mono text-xs text-slate-300">
-                      {c.composeService ?? '—'}
-                    </td>
-                    <td className="py-2.5 pr-4 font-mono text-xs text-slate-400">
-                      {c.image}:{c.imageTag}
-                    </td>
-                    <td className="py-2.5 pr-4">
-                      <ContainerStateBadge state={c.state} />
-                    </td>
-                    <td className="py-2.5 pr-4">
-                      <HealthBadge health={c.health} />
-                    </td>
-                    <td className="py-2.5 pr-4 font-mono text-xs text-sky-300">
-                      {formatPercent(c.stats?.cpuPercent)}
-                    </td>
-                    <td className="py-2.5 font-mono text-xs text-amber-300">
-                      {formatBytes(c.stats?.memoryUsageBytes)}
-                    </td>
-                  </tr>
-                ))}
+                {stack.containers.map((c) => {
+                  const chk = updateCheck?.containers.find((u) => u.containerId === c.id);
+                  return (
+                    <tr key={c.id} className="hover:bg-slate-900/50">
+                      <td className="py-2.5 pr-4 font-medium">
+                        <Link
+                          to={`/containers/${encodeURIComponent(c.id)}`}
+                          className="text-sky-300 hover:underline"
+                        >
+                          {c.name}
+                        </Link>
+                      </td>
+                      <td className="py-2.5 pr-4 font-mono text-xs text-slate-300">
+                        {c.composeService ?? '—'}
+                      </td>
+                      <td className="py-2.5 pr-4 font-mono text-xs text-slate-400">
+                        {c.image}:{c.imageTag}
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <ContainerStateBadge state={c.state} />
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <HealthBadge health={c.health} />
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        {chk ? (
+                          <UpdateStatusBadge status={chk.status} error={chk.error} />
+                        ) : (
+                          <span className="text-xs text-slate-500">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-4 font-mono text-xs text-sky-300">
+                        {formatPercent(c.stats?.cpuPercent)}
+                      </td>
+                      <td className="py-2.5 font-mono text-xs text-amber-300">
+                        {formatBytes(c.stats?.memoryUsageBytes)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

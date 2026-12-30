@@ -223,6 +223,96 @@ export interface ImageSummary {
   labels: Record<string, string>;
 }
 
+export type UpdateStatus =
+  | 'up-to-date'
+  | 'update-available'
+  | 'local-only'
+  | 'error'
+  | 'unknown';
+
+export interface ImageUpdateInfo {
+  imageId: string;
+  imageRef: string;
+  localDigest: string | null;
+  remoteDigest: string | null;
+  status: UpdateStatus;
+  checkedAt: string;
+  error?: string;
+}
+
+export interface ContainerUpdateCheck {
+  containerId: string;
+  containerName: string;
+  imageRef: string;
+  imageId: string;
+  stackName: string | null;
+  status: UpdateStatus;
+  localDigest: string | null;
+  remoteDigest: string | null;
+  checkedAt: string;
+  isSelfContainer?: boolean;
+  error?: string;
+}
+
+export interface StackUpdateCheck {
+  stackName: string;
+  totalContainers: number;
+  updatesAvailable: number;
+  containers: ContainerUpdateCheck[];
+  checkedAt: string;
+}
+
+export interface UpdateExecutionItemResult {
+  containerId: string;
+  name: string;
+  imageRef: string;
+  status: 'updated' | 'up-to-date' | 'skipped' | 'failed';
+  newContainerId?: string;
+  newImageId?: string;
+  message: string;
+}
+
+export interface ImageUpdateResult {
+  ok: boolean;
+  imageRef: string;
+  imageId: string;
+  updated: boolean;
+  message: string;
+}
+
+export interface StackUpdateResult {
+  stackName: string;
+  total: number;
+  updatedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  results: UpdateExecutionItemResult[];
+}
+
+export interface PruneImagesResult {
+  ok: boolean;
+  danglingOnly: boolean;
+  deletedCount: number;
+  deletedIds: string[];
+  spaceReclaimedBytes: number;
+  message: string;
+}
+
+export interface VolumeCleanupItemResult {
+  name: string;
+  status: 'deleted' | 'skipped' | 'failed';
+  message: string;
+}
+
+export interface PruneVolumesResult {
+  ok: boolean;
+  deletedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  results: VolumeCleanupItemResult[];
+  message: string;
+}
+
 export type HostNetworkInterfaceKind = 'physical' | 'virtual' | 'loopback';
 
 export type HostNetworkSource = 'os' | 'host-proc' | 'manual';

@@ -1,25 +1,33 @@
 import * as React from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDownWideNarrow,
+  ArrowUpCircle,
   ArrowUpNarrowWide,
   Box,
   LayoutGrid,
   Network,
+  RefreshCw,
   Search,
   Table2,
 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { ContainerSummary } from '@docker-universe/shared';
+import type {
+  ContainerSummary,
+  ContainerUpdateCheck,
+  UpdateExecutionItemResult,
+} from '@docker-universe/shared';
 import { formatBytes, formatPercent, formatUptime } from '@docker-universe/shared';
 import { ContainerStateBadge, HealthBadge } from '@/components/common/StatusBadge';
 import { ContainerActionsToolbar } from '@/components/containers/ContainerActionsToolbar';
+import { ConfirmUpdateDialog, UpdateStatusBadge } from '@/components/updates/UpdateControls';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
+import { useAuth } from '@/contexts/AuthContext';
 import { useRealtime } from '@/contexts/RealtimeContext';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, ApiError } from '@/lib/api';
 import {
   sortContainers,
   type ContainerSortField,
@@ -27,6 +35,8 @@ import {
 } from '@/lib/sorting';
 
 export function ContainersPage(): React.ReactElement {
+  const { canManageContainers } = useAuth();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialState = searchParams.get('state') || 'all';
   const [search, setSearch] = React.useState('');
@@ -34,7 +44,70 @@ export function ContainersPage(): React.ReactElement {
   const [viewMode, setViewMode] = React.useState<'cards' | 'table'>('cards');
   const [sortBy, setSortBy] = React.useState<ContainerSortField>('name');
   const [sortDir, setSortDir] = React.useState<SortDirection>('asc');
+  const [updatesById, setUpdatesById] = React.useState<Record<string, ContainerUpdateCheck>>({});
+  const [pendingUpdate, setPendingUpdate] = React.useState<ContainerSummary | null>(null);
+  const [updateBanner, setUpdateBanner] = React.useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const { liveStats } = useRealtime();
+
+  const checkUpdatesMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{ updates: ContainerUpdateCheck[]; checkedAt: string }>(
+        '/containers/updates?force=true',
+      ),
+    onSuccess: (res) => {
+      const next: Record<string, ContainerUpdateCheck> = {};
+      for (const u of res.updates) {
+        next[u.containerId] = u;
+      }
+      setUpdatesById(next);
+      const count = res.updates.filter((u) => u.status === 'update-available').length;
+      setUpdateBanner({
+        type: 'success',
+        text:
+          count > 0
+            ? `${count} container update${count === 1 ? '' : 's'} available.`
+            : 'All checked containers are up to date.',
+      });
+    },
+    onError: (err) => {
+      setUpdateBanner({
+        type: 'error',
+        text: err instanceof ApiError ? err.message : 'Failed to check container updates',
+      });
+    },
+  });
+
+  const updateContainerMutation = useMutation({
+    mutationFn: (containerId: string) =>
+      apiRequest<UpdateExecutionItemResult>(
+        `/containers/${encodeURIComponent(containerId)}/update`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ confirm: true }),
+        },
+      ),
+    onSuccess: (res) => {
+      setPendingUpdate(null);
+      setUpdateBanner({
+        type: res.status === 'failed' ? 'error' : 'success',
+        text: `${res.name}: ${res.message}`,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['containers'] });
+      void queryClient.invalidateQueries({ queryKey: ['stacks'] });
+      void queryClient.invalidateQueries({ queryKey: ['overview'] });
+      void checkUpdatesMutation.mutateAsync().catch(() => undefined);
+    },
+    onError: (err) => {
+      setPendingUpdate(null);
+      setUpdateBanner({
+        type: 'error',
+        text: err instanceof ApiError ? err.message : 'Failed to update container',
+      });
+    },
+  });
 
   const containersQuery = useQuery({
     queryKey: ['containers', stateFilter, search, ''],
@@ -134,6 +207,22 @@ export function ContainersPage(): React.ReactElement {
             </Button>
           </div>
 
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={checkUpdatesMutation.isPending}
+            onClick={() => {
+              setUpdateBanner(null);
+              checkUpdatesMutation.mutate();
+            }}
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${checkUpdatesMutation.isPending ? 'animate-spin' : ''}`}
+            />
+            {checkUpdatesMutation.isPending ? 'Checking...' : 'Check Updates'}
+          </Button>
+
           <div className="flex items-center gap-1 rounded-lg border border-sky-500/20 bg-slate-900/70 p-1">
             <Button
               type="button"
@@ -156,6 +245,18 @@ export function ContainersPage(): React.ReactElement {
           </div>
         </div>
       </div>
+
+      {updateBanner && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            updateBanner.type === 'success'
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+              : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+          }`}
+        >
+          {updateBanner.text}
+        </div>
+      )}
 
       {containersQuery.isLoading ? (
         <div className="py-12 text-center text-sm text-slate-400">Loading containers...</div>
@@ -207,6 +308,12 @@ export function ContainersPage(): React.ReactElement {
                     ) : (
                       <Badge variant="muted">unassigned</Badge>
                     )}
+                    {updatesById[c.id] && (
+                      <UpdateStatusBadge
+                        status={updatesById[c.id]?.status}
+                        error={updatesById[c.id]?.error}
+                      />
+                    )}
                   </div>
 
                   {/* Telemetry bars */}
@@ -257,13 +364,29 @@ export function ContainersPage(): React.ReactElement {
                 </div>
 
                 {/* Actions footer */}
-                <div className="mt-4 flex items-center justify-between border-t border-slate-800/70 pt-3">
-                  <Link
-                    to={`/containers/${encodeURIComponent(c.id)}`}
-                    className="text-xs font-medium text-sky-400 hover:underline"
-                  >
-                    Inspect details →
-                  </Link>
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-3">
+                  <div className="flex items-center gap-2">
+                    <Link
+                      to={`/containers/${encodeURIComponent(c.id)}`}
+                      className="text-xs font-medium text-sky-400 hover:underline"
+                    >
+                      Inspect details →
+                    </Link>
+                    {canManageContainers &&
+                      updatesById[c.id]?.status === 'update-available' &&
+                      !updatesById[c.id]?.isSelfContainer && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="warning"
+                          disabled={updateContainerMutation.isPending}
+                          onClick={() => setPendingUpdate(c)}
+                        >
+                          <ArrowUpCircle className="h-3.5 w-3.5" />
+                          Update
+                        </Button>
+                      )}
+                  </div>
                   <ContainerActionsToolbar
                     containerId={c.id}
                     containerName={c.name}
@@ -340,12 +463,28 @@ export function ContainersPage(): React.ReactElement {
                         {c.uptimeSeconds !== null ? formatUptime(c.uptimeSeconds) : c.statusText}
                       </td>
                       <td className="px-4 py-3">
-                        <ContainerActionsToolbar
-                          containerId={c.id}
-                          containerName={c.name}
-                          state={c.state}
-                          compact
-                        />
+                        <div className="flex items-center justify-end gap-1.5">
+                          {canManageContainers &&
+                            updatesById[c.id]?.status === 'update-available' &&
+                            !updatesById[c.id]?.isSelfContainer && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="warning"
+                                disabled={updateContainerMutation.isPending}
+                                onClick={() => setPendingUpdate(c)}
+                              >
+                                <ArrowUpCircle className="h-3.5 w-3.5" />
+                                Update
+                              </Button>
+                            )}
+                          <ContainerActionsToolbar
+                            containerId={c.id}
+                            containerName={c.name}
+                            state={c.state}
+                            compact
+                          />
+                        </div>
                       </td>
                     </tr>
                   );
@@ -355,6 +494,25 @@ export function ContainersPage(): React.ReactElement {
           </div>
         </Card>
       )}
+
+      <ConfirmUpdateDialog
+        open={pendingUpdate !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingUpdate(null);
+        }}
+        title="Update & Recreate Container"
+        targetLabel={
+          pendingUpdate
+            ? `${pendingUpdate.name} (${pendingUpdate.image}:${pendingUpdate.imageTag})`
+            : ''
+        }
+        description="Docker Universe will pull the latest image, rename the current container as a temporary backup, recreate it with preserved env/ports/mounts/networks, and start it. Volumes are never deleted. If startup fails, it automatically rolls back."
+        confirmLabel="Pull & Update"
+        isLoading={updateContainerMutation.isPending}
+        onConfirm={() => {
+          if (pendingUpdate) updateContainerMutation.mutate(pendingUpdate.id);
+        }}
+      />
     </div>
   );
 }

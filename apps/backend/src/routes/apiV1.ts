@@ -7,11 +7,17 @@ import {
   containerLogsQuerySchema,
   containerStatsQuerySchema,
   createUserSchema,
+  deleteVolumeBodySchema,
   eventsQuerySchema,
+  imageUpdateBodySchema,
   listContainersQuerySchema,
   loginSchema,
   networkIdParamSchema,
+  pruneImagesBodySchema,
+  pruneVolumesBodySchema,
   stackNameParamSchema,
+  updateCheckQuerySchema,
+  updateConfirmBodySchema,
   updateHostNetworkSchema,
   updateSettingsSchema,
   updateUserSchema,
@@ -57,6 +63,21 @@ import {
   makeContainerActionController,
   overviewController,
 } from '../controllers/dockerController.js';
+import {
+  deleteVolumeController,
+  listUnusedVolumesController,
+  pruneImagesController,
+  pruneVolumesController,
+} from '../controllers/cleanupController.js';
+import {
+  checkAllContainerUpdatesController,
+  checkContainerUpdateController,
+  checkImageUpdatesController,
+  checkStackUpdateController,
+  updateContainerController,
+  updateImageController,
+  updateStackController,
+} from '../controllers/updateController.js';
 import { sseContainerLogsController, sseStreamController } from '../controllers/streamController.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { authRateLimiter, mutationRateLimiter } from '../middleware/rateLimit.js';
@@ -131,6 +152,20 @@ apiV1Router.get(
   validateRequest({ params: stackNameParamSchema }),
   getStackDetailController,
 );
+apiV1Router.get(
+  '/stacks/:name/updates',
+  requireAuth,
+  validateRequest({ params: stackNameParamSchema, query: updateCheckQuerySchema }),
+  checkStackUpdateController,
+);
+apiV1Router.post(
+  '/stacks/:name/update',
+  requireAuth,
+  requireRole('admin', 'operator'),
+  mutationRateLimiter,
+  validateRequest({ params: stackNameParamSchema, body: updateConfirmBodySchema }),
+  updateStackController,
+);
 
 apiV1Router.get(
   '/containers',
@@ -139,10 +174,30 @@ apiV1Router.get(
   listContainersController,
 );
 apiV1Router.get(
+  '/containers/updates',
+  requireAuth,
+  validateRequest({ query: updateCheckQuerySchema }),
+  checkAllContainerUpdatesController,
+);
+apiV1Router.get(
   '/containers/:id',
   requireAuth,
   validateRequest({ params: containerIdParamSchema }),
   getContainerDetailController,
+);
+apiV1Router.get(
+  '/containers/:id/updates',
+  requireAuth,
+  validateRequest({ params: containerIdParamSchema, query: updateCheckQuerySchema }),
+  checkContainerUpdateController,
+);
+apiV1Router.post(
+  '/containers/:id/update',
+  requireAuth,
+  requireRole('admin', 'operator'),
+  mutationRateLimiter,
+  validateRequest({ params: containerIdParamSchema, body: updateConfirmBodySchema }),
+  updateContainerController,
 );
 apiV1Router.get(
   '/containers/:id/stats',
@@ -208,17 +263,56 @@ apiV1Router.get(
   getNetworkDetailController,
 );
 
-// Volumes (Read-only; auto-deletion prohibited)
+// Volumes (Auto-deletion prohibited; destructive operations require admin + phrase/name safeguard)
 apiV1Router.get('/volumes', requireAuth, listVolumesController);
+apiV1Router.get('/volumes/unused', requireAuth, listUnusedVolumesController);
+apiV1Router.post(
+  '/volumes/prune',
+  requireAuth,
+  requireRole('admin'),
+  mutationRateLimiter,
+  validateRequest({ body: pruneVolumesBodySchema }),
+  pruneVolumesController,
+);
 apiV1Router.get(
   '/volumes/:name',
   requireAuth,
   validateRequest({ params: volumeNameParamSchema }),
   getVolumeDetailController,
 );
+apiV1Router.delete(
+  '/volumes/:name',
+  requireAuth,
+  requireRole('admin'),
+  mutationRateLimiter,
+  validateRequest({ params: volumeNameParamSchema, body: deleteVolumeBodySchema }),
+  deleteVolumeController,
+);
 
 // Images, Host Metrics & Events
 apiV1Router.get('/images', requireAuth, listImagesController);
+apiV1Router.get(
+  '/images/updates',
+  requireAuth,
+  validateRequest({ query: updateCheckQuerySchema }),
+  checkImageUpdatesController,
+);
+apiV1Router.post(
+  '/images/update',
+  requireAuth,
+  requireRole('admin', 'operator'),
+  mutationRateLimiter,
+  validateRequest({ body: imageUpdateBodySchema }),
+  updateImageController,
+);
+apiV1Router.post(
+  '/images/prune',
+  requireAuth,
+  requireRole('admin', 'operator'),
+  mutationRateLimiter,
+  validateRequest({ body: pruneImagesBodySchema }),
+  pruneImagesController,
+);
 apiV1Router.get('/host/metrics', requireAuth, hostMetricsController);
 apiV1Router.patch(
   '/host/network',

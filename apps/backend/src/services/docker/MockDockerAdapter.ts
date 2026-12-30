@@ -8,14 +8,19 @@ import type {
   HostInfo,
   HostMetrics,
   ImageSummary,
+  ImageUpdateInfo,
+  ImageUpdateResult,
   NetworkDetail,
   NetworkSummary,
+  PruneImagesResult,
+  PruneVolumesResult,
+  UpdateExecutionItemResult,
   VolumeDetail,
   VolumeSummary,
 } from '@docker-universe/shared';
 import { sanitizeEnvList } from '@docker-universe/shared';
 import { env } from '../../config/env.js';
-import { NotFoundError, ReadOnlyDockerProxyError } from '../../utils/errors.js';
+import { NotFoundError, ReadOnlyDockerProxyError, ValidationError } from '../../utils/errors.js';
 import { collectHostMetrics } from '../../utils/hostMetrics.js';
 import type { DockerAdapter, LogQueryOptions } from './DockerAdapter.js';
 
@@ -684,6 +689,164 @@ export class MockDockerAdapter implements DockerAdapter {
 
   async listImages(): Promise<ImageSummary[]> {
     return this.images;
+  }
+
+  async pruneImages(danglingOnly = true): Promise<PruneImagesResult> {
+    if (this.readOnly) {
+      throw new ReadOnlyDockerProxyError('image.prune');
+    }
+
+    const containers = Array.from(this.containers.values()).map((c) => c.detail);
+    const usedImageIds = new Set(containers.map((c) => c.imageId));
+    const toRemove = this.images.filter((img) => {
+      if (usedImageIds.has(img.id)) return false;
+      if (danglingOnly) {
+        return img.repoTags.every((t) => t === '<none>:<none>');
+      }
+      return true;
+    });
+
+    const removeSet = new Set(toRemove.map((i) => i.id));
+    this.images = this.images.filter((i) => !removeSet.has(i.id));
+    const reclaimed = toRemove.reduce((sum, i) => sum + i.sizeBytes, 0);
+
+    return {
+      ok: true,
+      danglingOnly,
+      deletedCount: toRemove.length,
+      deletedIds: toRemove.map((i) => i.id),
+      spaceReclaimedBytes: reclaimed,
+      message: `[Mock] Removed ${toRemove.length} unused image(s).`,
+    };
+  }
+
+  async removeVolume(name: string): Promise<void> {
+    if (this.readOnly) {
+      throw new ReadOnlyDockerProxyError('volume.delete');
+    }
+    const detail = await this.inspectVolume(name);
+    if (detail.associatedContainersCount > 0) {
+      throw new ValidationError(
+        `Refusing to delete volume '${name}': still mounted by ${detail.associatedContainerNames.join(', ')}.`,
+      );
+    }
+    this.volumes.delete(name);
+  }
+
+  async pruneUnusedVolumes(names?: string[]): Promise<PruneVolumesResult> {
+    if (this.readOnly) {
+      throw new ReadOnlyDockerProxyError('volume.prune');
+    }
+    const all = await this.listVolumes();
+    const map = new Map(all.map((v) => [v.name, v]));
+    const candidates =
+      names && names.length > 0
+        ? names
+        : all.filter((v) => v.associatedContainersCount === 0).map((v) => v.name);
+
+    const results: PruneVolumesResult['results'] = [];
+    for (const volName of candidates) {
+      const vol = map.get(volName);
+      if (!vol) {
+        results.push({ name: volName, status: 'skipped', message: 'Volume not found.' });
+        continue;
+      }
+      if (vol.associatedContainersCount > 0) {
+        results.push({
+          name: volName,
+          status: 'skipped',
+          message: `Mounted by ${vol.associatedContainerNames.join(', ')} — skipped.`,
+        });
+        continue;
+      }
+      this.volumes.delete(volName);
+      results.push({ name: volName, status: 'deleted', message: '[Mock] Unused volume removed.' });
+    }
+
+    const deletedCount = results.filter((r) => r.status === 'deleted').length;
+    const skippedCount = results.filter((r) => r.status === 'skipped').length;
+    const failedCount = results.filter((r) => r.status === 'failed').length;
+    return {
+      ok: failedCount === 0,
+      deletedCount,
+      skippedCount,
+      failedCount,
+      results,
+      message: `[Mock] Removed ${deletedCount} unused volume(s) (${skippedCount} skipped).`,
+    };
+  }
+
+  private updatedMockRefs = new Set<string>();
+
+  async checkImageUpdate(imageRef: string, localImageId?: string): Promise<ImageUpdateInfo> {
+    const checkedAt = new Date().toISOString();
+    const isOutdatedMock =
+      !this.updatedMockRefs.has(imageRef) &&
+      (imageRef.startsWith('traefik:') ||
+        imageRef.startsWith('ghcr.io/acme/api-gateway:') ||
+        imageRef.startsWith('postgres:'));
+
+    const localDigest = 'sha256:1111111111111111111111111111111111111111111111111111111111111111';
+    const remoteDigest = isOutdatedMock
+      ? 'sha256:2222222222222222222222222222222222222222222222222222222222222222'
+      : localDigest;
+
+    return {
+      imageId: localImageId ?? `sha256:${imageRef}`,
+      imageRef,
+      localDigest,
+      remoteDigest,
+      status: isOutdatedMock ? 'update-available' : 'up-to-date',
+      checkedAt,
+    };
+  }
+
+  async pullImage(imageRef: string): Promise<ImageUpdateResult> {
+    if (this.readOnly) {
+      throw new ReadOnlyDockerProxyError('image.pull');
+    }
+    const wasOutdated = !this.updatedMockRefs.has(imageRef);
+    this.updatedMockRefs.add(imageRef);
+    return {
+      ok: true,
+      imageRef,
+      imageId: `sha256:updated-${imageRef}`,
+      updated: wasOutdated,
+      message: wasOutdated
+        ? `[Mock] Pulled newer image for '${imageRef}'.`
+        : `[Mock] Image '${imageRef}' is already up to date.`,
+    };
+  }
+
+  async updateContainer(id: string): Promise<UpdateExecutionItemResult> {
+    if (this.readOnly) {
+      throw new ReadOnlyDockerProxyError('container.update');
+    }
+    const rec = this.findContainer(id);
+    const imageRef = `${rec.detail.image}:${rec.detail.imageTag}`;
+    const check = await this.checkImageUpdate(imageRef, rec.detail.imageId);
+    if (check.status !== 'update-available') {
+      return {
+        containerId: rec.detail.id,
+        name: rec.detail.name,
+        imageRef,
+        status: 'up-to-date',
+        message: 'Container is already running the latest image.',
+      };
+    }
+
+    await this.pullImage(imageRef);
+    rec.detail.startedAt = new Date().toISOString();
+    rec.detail.uptimeSeconds = 0;
+    return {
+      containerId: rec.detail.id,
+      name: rec.detail.name,
+      imageRef,
+      status: 'updated',
+      newContainerId: rec.detail.id,
+      newImageId: `sha256:updated-${imageRef}`,
+      message: '[Mock] Container recreated on the latest image.',
+    };
   }
 
   async subscribeEvents(onEvent: (event: DockerEventItem) => void): Promise<() => void> {

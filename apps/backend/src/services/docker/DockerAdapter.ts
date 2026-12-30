@@ -8,8 +8,13 @@ import type {
   HostInfo,
   HostMetrics,
   ImageSummary,
+  ImageUpdateInfo,
+  ImageUpdateResult,
   NetworkDetail,
   NetworkSummary,
+  PruneImagesResult,
+  PruneVolumesResult,
+  UpdateExecutionItemResult,
   VolumeDetail,
   VolumeSummary,
 } from '@docker-universe/shared';
@@ -48,8 +53,15 @@ export interface DockerAdapter {
 
   listVolumes(): Promise<VolumeSummary[]>;
   inspectVolume(name: string): Promise<VolumeDetail>;
+  removeVolume(name: string): Promise<void>;
+  pruneUnusedVolumes(names?: string[]): Promise<PruneVolumesResult>;
 
   listImages(): Promise<ImageSummary[]>;
+  pruneImages(danglingOnly?: boolean): Promise<PruneImagesResult>;
+
+  checkImageUpdate(imageRef: string, localImageId?: string): Promise<ImageUpdateInfo>;
+  pullImage(imageRef: string): Promise<ImageUpdateResult>;
+  updateContainer(id: string): Promise<UpdateExecutionItemResult>;
 
   subscribeEvents(
     onEvent: (event: DockerEventItem) => void,

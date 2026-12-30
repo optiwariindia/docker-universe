@@ -1,13 +1,15 @@
 import * as React from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  ArrowUpCircle,
   Lock,
   Radio,
+  RefreshCw,
   Search,
   Terminal,
 } from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Area,
   AreaChart,
@@ -22,22 +24,29 @@ import type {
   ContainerLogLine,
   ContainerStats,
   ContainerStatsPoint,
+  ContainerUpdateCheck,
+  UpdateExecutionItemResult,
 } from '@docker-universe/shared';
 import { formatBytes, formatPercent, formatUptime } from '@docker-universe/shared';
 import { ContainerStateBadge, HealthBadge } from '@/components/common/StatusBadge';
 import { ContainerActionsToolbar } from '@/components/containers/ContainerActionsToolbar';
+import { ConfirmUpdateDialog, UpdateStatusBadge } from '@/components/updates/UpdateControls';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/Tabs';
+import { useAuth } from '@/contexts/AuthContext';
 import { useRealtime } from '@/contexts/RealtimeContext';
-import { API_BASE, apiRequest } from '@/lib/api';
+import { API_BASE, apiRequest, ApiError } from '@/lib/api';
 
 const MAX_CLIENT_LOG_BUFFER = 1000;
 
 export function ContainerDetailPage(): React.ReactElement {
   const { id = '' } = useParams();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { canManageContainers } = useAuth();
   const { liveStats } = useRealtime();
 
   const [logTail, setLogTail] = React.useState(200);
@@ -46,6 +55,63 @@ export function ContainerDetailPage(): React.ReactElement {
   const [liveTailEnabled, setLiveTailEnabled] = React.useState(false);
   const [streamedLogs, setStreamedLogs] = React.useState<ContainerLogLine[]>([]);
   const [chartSeries, setChartSeries] = React.useState<ContainerStatsPoint[]>([]);
+  const [updateCheck, setUpdateCheck] = React.useState<ContainerUpdateCheck | null>(null);
+  const [confirmUpdateOpen, setConfirmUpdateOpen] = React.useState(false);
+  const [updateFeedback, setUpdateFeedback] = React.useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const checkUpdateMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<ContainerUpdateCheck>(
+        `/containers/${encodeURIComponent(id)}/updates?force=true`,
+      ),
+    onSuccess: (res) => {
+      setUpdateCheck(res);
+      setUpdateFeedback(
+        res.status === 'error'
+          ? { type: 'error', text: res.error || 'Registry check failed.' }
+          : null,
+      );
+    },
+    onError: (err) => {
+      setUpdateFeedback({
+        type: 'error',
+        text: err instanceof ApiError ? err.message : 'Failed to check for updates',
+      });
+    },
+  });
+
+  const runUpdateMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<UpdateExecutionItemResult>(`/containers/${encodeURIComponent(id)}/update`, {
+        method: 'POST',
+        body: JSON.stringify({ confirm: true }),
+      }),
+    onSuccess: (res) => {
+      setConfirmUpdateOpen(false);
+      setUpdateFeedback({
+        type: res.status === 'failed' ? 'error' : 'success',
+        text: res.message,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['containers'] });
+      void queryClient.invalidateQueries({ queryKey: ['overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['stacks'] });
+      if (res.newContainerId && res.newContainerId !== id) {
+        navigate(`/containers/${encodeURIComponent(res.newContainerId)}`, { replace: true });
+      } else {
+        void detailQuery.refetch();
+      }
+    },
+    onError: (err) => {
+      setConfirmUpdateOpen(false);
+      setUpdateFeedback({
+        type: 'error',
+        text: err instanceof ApiError ? err.message : 'Container update failed',
+      });
+    },
+  });
 
   const detailQuery = useQuery({
     queryKey: ['container', id],
@@ -176,19 +242,84 @@ export function ContainerDetailPage(): React.ReactElement {
             <h1 className="text-2xl font-bold text-white">{c.name}</h1>
             <ContainerStateBadge state={c.state} />
             <HealthBadge health={c.health} />
+            {updateCheck && (
+              <UpdateStatusBadge status={updateCheck.status} error={updateCheck.error} />
+            )}
           </div>
           <p className="mt-1 font-mono text-xs text-slate-400">
             {c.image}:{c.imageTag} • ID: {c.shortId}
           </p>
         </div>
 
-        <ContainerActionsToolbar
-          containerId={c.id}
-          containerName={c.name}
-          state={c.state}
-          onActionSuccess={() => void detailQuery.refetch()}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={checkUpdateMutation.isPending}
+            onClick={() => {
+              setUpdateFeedback(null);
+              checkUpdateMutation.mutate();
+            }}
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${checkUpdateMutation.isPending ? 'animate-spin' : ''}`}
+            />
+            {checkUpdateMutation.isPending ? 'Checking...' : 'Check Update'}
+          </Button>
+          {canManageContainers &&
+            updateCheck?.status === 'update-available' &&
+            !updateCheck.isSelfContainer && (
+              <Button
+                type="button"
+                size="sm"
+                variant="warning"
+                disabled={runUpdateMutation.isPending}
+                onClick={() => setConfirmUpdateOpen(true)}
+              >
+                <ArrowUpCircle className="h-3.5 w-3.5" />
+                One-Click Update
+              </Button>
+            )}
+          <ContainerActionsToolbar
+            containerId={c.id}
+            containerName={c.name}
+            state={c.state}
+            onActionSuccess={() => void detailQuery.refetch()}
+          />
+        </div>
       </div>
+
+      {updateFeedback && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            updateFeedback.type === 'success'
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+              : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+          }`}
+        >
+          {updateFeedback.text}
+        </div>
+      )}
+
+      {updateCheck?.isSelfContainer && (
+        <div className="rounded-xl border border-amber-400/35 bg-amber-400/10 px-4 py-3 text-xs text-amber-200">
+          This is the running Docker Universe container itself. Self-update is disabled; run{' '}
+          <code className="font-mono">docker compose pull &amp;&amp; docker compose up -d</code>{' '}
+          on the host to upgrade safely.
+        </div>
+      )}
+
+      <ConfirmUpdateDialog
+        open={confirmUpdateOpen}
+        onOpenChange={setConfirmUpdateOpen}
+        title="Update & Recreate Container"
+        targetLabel={`${c.name} (${c.image}:${c.imageTag})`}
+        description="Pulls the latest image tag, backs up the current container, recreates it with identical env vars, ports, mounts, and networks, and automatically rolls back if startup fails. Volumes are preserved."
+        confirmLabel="Pull & Update"
+        isLoading={runUpdateMutation.isPending}
+        onConfirm={() => runUpdateMutation.mutate()}
+      />
 
       <Tabs defaultValue="general">
         <TabsList>
