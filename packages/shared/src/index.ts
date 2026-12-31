@@ -1,3 +1,4 @@
+export * from './types/agent.js';
 export * from './types/docker.js';
 export * from './types/auth.js';
 export * from './types/realtime.js';

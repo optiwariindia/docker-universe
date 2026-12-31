@@ -5,7 +5,7 @@ import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { ACCESS_TOKEN_COOKIE } from '../middleware/auth.js';
 import { verifyAccessToken } from '../services/auth/AuthService.js';
-import { dockerAdapter } from '../services/docker/index.js';
+import { agentTunnelHub, hostManager } from '../services/docker/index.js';
 import { realtimeMonitorService } from '../services/monitoring/RealtimeMonitorService.js';
 
 function parseCookieHeader(cookieHeader?: string): Record<string, string> {
@@ -52,14 +52,15 @@ export function createSocketServer(
   io.on('connection', (socket) => {
     logger.debug({ socketId: socket.id, user: socket.data.user?.username }, 'Socket connected');
 
-    void socket.join(`host:${dockerAdapter.hostId}`);
+    const defaultEntry = hostManager.getEntry();
+    void socket.join(`host:${defaultEntry.hostId}`);
 
-    void dockerAdapter.ping().then((dockerConnected) => {
+    void defaultEntry.adapter.ping().then((dockerConnected) => {
       socket.emit('connection:status', {
         connected: true,
         dockerConnected,
-        adapter: dockerAdapter.mode,
-        readOnly: dockerAdapter.readOnly,
+        adapter: defaultEntry.adapter.mode,
+        readOnly: defaultEntry.adapter.readOnly,
         timestamp: new Date().toISOString(),
       });
     });
@@ -101,6 +102,7 @@ export function createSocketServer(
     });
   });
 
+  agentTunnelHub.attach(io);
   realtimeMonitorService.attachSocketServer(io);
   return io;
 }

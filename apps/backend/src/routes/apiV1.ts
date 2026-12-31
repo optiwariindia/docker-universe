@@ -6,10 +6,12 @@ import {
   containerIdParamSchema,
   containerLogsQuerySchema,
   containerStatsQuerySchema,
+  createHostConfigSchema,
   createOidcProviderSchema,
   createUserSchema,
   deleteVolumeBodySchema,
   eventsQuerySchema,
+  hostConfigIdParamSchema,
   imageUpdateBodySchema,
   listContainersQuerySchema,
   loginSchema,
@@ -21,6 +23,7 @@ import {
   updateAuthSettingsSchema,
   updateCheckQuerySchema,
   updateConfirmBodySchema,
+  updateHostConfigSchema,
   updateHostNetworkSchema,
   updateOidcProviderSchema,
   updateSettingsSchema,
@@ -29,9 +32,14 @@ import {
   volumeNameParamSchema,
 } from '@docker-universe/shared';
 import {
+  createHostConfigController,
+  deleteHostConfigController,
   getSettingsController,
   listAuditLogsController,
   listHostConfigsController,
+  rotateHostAgentKeyController,
+  testHostConfigController,
+  updateHostConfigController,
   updateHostNetworkController,
   updateSettingsController,
 } from '../controllers/adminController.js';
@@ -416,6 +424,46 @@ apiV1Router.patch(
   updateSettingsController,
 );
 apiV1Router.get('/host-configs', requireAuth, listHostConfigsController);
+apiV1Router.post(
+  '/host-configs',
+  requireAuth,
+  requireRole('admin'),
+  mutationRateLimiter,
+  validateRequest({ body: createHostConfigSchema }),
+  createHostConfigController,
+);
+apiV1Router.patch(
+  '/host-configs/:id',
+  requireAuth,
+  requireRole('admin'),
+  mutationRateLimiter,
+  validateRequest({ params: hostConfigIdParamSchema, body: updateHostConfigSchema }),
+  updateHostConfigController,
+);
+apiV1Router.delete(
+  '/host-configs/:id',
+  requireAuth,
+  requireRole('admin'),
+  mutationRateLimiter,
+  validateRequest({ params: hostConfigIdParamSchema }),
+  deleteHostConfigController,
+);
+apiV1Router.post(
+  '/host-configs/:id/test',
+  requireAuth,
+  requireRole('admin'),
+  mutationRateLimiter,
+  validateRequest({ params: hostConfigIdParamSchema }),
+  testHostConfigController,
+);
+apiV1Router.post(
+  '/host-configs/:id/rotate-key',
+  requireAuth,
+  requireRole('admin'),
+  mutationRateLimiter,
+  validateRequest({ params: hostConfigIdParamSchema }),
+  rotateHostAgentKeyController,
+);
 apiV1Router.get(
   '/audit-logs',
   requireAuth,

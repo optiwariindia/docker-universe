@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
+import { hostManager } from '../services/docker/index.js';
 import { realtimeMonitorService } from '../services/monitoring/RealtimeMonitorService.js';
 
 function initSseResponse(res: Response): (event: string, data: unknown) => void {
@@ -16,12 +17,24 @@ function initSseResponse(res: Response): (event: string, data: unknown) => void 
   };
 }
 
+function resolveStreamHostId(req: Request): string {
+  const raw = typeof req.query.hostId === 'string' ? req.query.hostId.trim() : '';
+  if (!raw) return hostManager.getDefaultHostId();
+  try {
+    return hostManager.getEntry(raw).hostId;
+  } catch {
+    return hostManager.getDefaultHostId();
+  }
+}
+
 export function sseStreamController(req: Request, res: Response): void {
   const clientId = crypto.randomUUID();
+  const hostId = resolveStreamHostId(req);
   const send = initSseResponse(res);
 
   const unregister = realtimeMonitorService.registerSseClient({
     id: clientId,
+    hostId,
     send,
   });
 
@@ -42,6 +55,7 @@ export function sseStreamController(req: Request, res: Response): void {
 
 export async function sseContainerLogsController(req: Request, res: Response): Promise<void> {
   const containerId = String(req.params.id);
+  const hostId = resolveStreamHostId(req);
   const rawTail = Number(req.query.tail ?? 200);
   const tail = Number.isFinite(rawTail) ? Math.min(Math.max(Math.trunc(rawTail), 10), 500) : 200;
 
@@ -73,6 +87,7 @@ export async function sseContainerLogsController(req: Request, res: Response): P
     (payload) => {
       send('container:log', payload);
     },
+    hostId,
   );
 
   if (closed) {

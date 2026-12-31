@@ -1,3 +1,5 @@
+import type { HostConnectionMode } from './agent.js';
+
 export type ContainerState =
   | 'created'
   | 'running'
@@ -363,7 +365,7 @@ export interface HostMetrics {
 export interface HostInfo {
   id: string;
   name: string;
-  mode: 'socket' | 'proxy' | 'tcp-tls' | 'mock';
+  mode: HostConnectionMode;
   endpoint: string;
   readOnly: boolean;
   connected: boolean;

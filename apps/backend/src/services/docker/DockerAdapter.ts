@@ -27,7 +27,7 @@ export interface LogQueryOptions {
 }
 
 export interface DockerAdapter {
-  readonly mode: 'dockerode' | 'mock';
+  readonly mode: 'dockerode' | 'mock' | 'agent';
   readonly hostId: string;
   readonly readOnly: boolean;
 

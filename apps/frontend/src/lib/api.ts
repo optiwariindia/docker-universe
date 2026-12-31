@@ -22,9 +22,27 @@ function readCookie(name: string): string | null {
 }
 
 let cachedCsrfToken: string | null = null;
+let activeHostId: string | null =
+  typeof window !== 'undefined' ? window.localStorage.getItem('du_selected_host_id') : null;
 
 export function setCsrfToken(token: string | null): void {
   cachedCsrfToken = token;
+}
+
+export function setActiveHostId(hostId: string | null): void {
+  const cleaned = hostId?.trim() || null;
+  activeHostId = cleaned;
+  if (typeof window !== 'undefined') {
+    if (cleaned) {
+      window.localStorage.setItem('du_selected_host_id', cleaned);
+    } else {
+      window.localStorage.removeItem('du_selected_host_id');
+    }
+  }
+}
+
+export function getActiveHostId(): string | null {
+  return activeHostId;
 }
 
 async function ensureCsrfToken(): Promise<string> {
@@ -55,6 +73,10 @@ export async function apiRequest<T>(
 
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
+  }
+
+  if (activeHostId && !headers.has('X-Host-Id')) {
+    headers.set('X-Host-Id', activeHostId);
   }
 
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && path !== '/auth/login') {

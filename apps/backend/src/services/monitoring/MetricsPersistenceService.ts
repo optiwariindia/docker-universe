@@ -24,13 +24,16 @@ const MAX_MEMORY_POINTS = 120;
 export class MetricsPersistenceService {
   private accumulators = new Map<string, MetricAccumulator>();
   private recentContainerPoints = new Map<string, ContainerStatsPoint[]>();
-  private recentHostPoints: Array<{
-    timestamp: string;
-    cpuUsagePercent: number;
-    memoryUsagePercent: number;
-    memoryUsedBytes: number;
-    diskUsagePercent: number;
-  }> = [];
+  private recentHostPoints = new Map<
+    string,
+    Array<{
+      timestamp: string;
+      cpuUsagePercent: number;
+      memoryUsagePercent: number;
+      memoryUsedBytes: number;
+      diskUsagePercent: number;
+    }>
+  >();
 
   recordContainerSample(hostId: string, stats: ContainerStats): void {
     const key = `container:${hostId}:${stats.containerId}`;
@@ -60,7 +63,8 @@ export class MetricsPersistenceService {
     existing.count += 1;
     this.accumulators.set(key, existing);
 
-    const ring = this.recentContainerPoints.get(stats.containerId) ?? [];
+    const ringKey = `${hostId}:${stats.containerId}`;
+    const ring = this.recentContainerPoints.get(ringKey) ?? [];
     ring.push({
       timestamp: stats.timestamp,
       cpuPercent: stats.cpuPercent,
@@ -74,7 +78,7 @@ export class MetricsPersistenceService {
     if (ring.length > MAX_MEMORY_POINTS) {
       ring.shift();
     }
-    this.recentContainerPoints.set(stats.containerId, ring);
+    this.recentContainerPoints.set(ringKey, ring);
   }
 
   recordHostSample(metrics: HostMetrics): void {
@@ -101,16 +105,18 @@ export class MetricsPersistenceService {
     existing.count += 1;
     this.accumulators.set(key, existing);
 
-    this.recentHostPoints.push({
+    const hostRing = this.recentHostPoints.get(metrics.hostId) ?? [];
+    hostRing.push({
       timestamp: metrics.timestamp,
       cpuUsagePercent: metrics.cpuUsagePercent,
       memoryUsagePercent: metrics.memoryUsagePercent,
       memoryUsedBytes: metrics.memoryUsedBytes,
       diskUsagePercent: metrics.diskUsagePercent,
     });
-    if (this.recentHostPoints.length > MAX_MEMORY_POINTS) {
-      this.recentHostPoints.shift();
+    if (hostRing.length > MAX_MEMORY_POINTS) {
+      hostRing.shift();
     }
+    this.recentHostPoints.set(metrics.hostId, hostRing);
   }
 
   async flushAggregatedBuckets(retentionDays = env.METRICS_RETENTION_DAYS): Promise<void> {
@@ -149,8 +155,12 @@ export class MetricsPersistenceService {
     }
   }
 
-  async getContainerHistory(containerId: string, hours = 1): Promise<ContainerStatsPoint[]> {
-    const inMemory = this.recentContainerPoints.get(containerId) ?? [];
+  async getContainerHistory(
+    containerId: string,
+    hours = 1,
+    hostId = 'local-docker',
+  ): Promise<ContainerStatsPoint[]> {
+    const inMemory = this.recentContainerPoints.get(`${hostId}:${containerId}`) ?? [];
     if (!isDatabaseConnected()) {
       return inMemory;
     }
@@ -158,6 +168,7 @@ export class MetricsPersistenceService {
     const since = new Date(Date.now() - hours * 3600_000);
     const docs = await MetricSnapshotModel.find({
       scope: 'container',
+      hostId,
       targetId: containerId,
       bucketStart: { $gte: since },
     })
@@ -194,8 +205,9 @@ export class MetricsPersistenceService {
       memoryUsedBytes: number;
     }>
   > {
+    const inMemory = this.recentHostPoints.get(hostId) ?? [];
     if (!isDatabaseConnected()) {
-      return this.recentHostPoints;
+      return inMemory;
     }
 
     const since = new Date(Date.now() - hours * 3600_000);
@@ -209,7 +221,7 @@ export class MetricsPersistenceService {
       .lean();
 
     if (docs.length === 0) {
-      return this.recentHostPoints;
+      return inMemory;
     }
 
     return docs.map((d) => ({

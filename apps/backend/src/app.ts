@@ -35,7 +35,7 @@ export function createApp(): express.Express {
       origin: env.corsOrigins,
       credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'X-CSRF-Token'],
+      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Host-Id'],
     }),
   );
 

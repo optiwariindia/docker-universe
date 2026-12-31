@@ -47,7 +47,7 @@ export function ContainerDetailPage(): React.ReactElement {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { canManageContainers } = useAuth();
-  const { liveStats } = useRealtime();
+  const { liveStats, selectedHostId } = useRealtime();
 
   const [logTail, setLogTail] = React.useState(200);
   const [logStreamFilter, setLogStreamFilter] = React.useState<'all' | 'stdout' | 'stderr'>('all');
@@ -174,7 +174,7 @@ export function ContainerDetailPage(): React.ReactElement {
     if (!id || !liveTailEnabled) return;
 
     setStreamedLogs([]);
-    const url = `${API_BASE}/containers/${encodeURIComponent(id)}/logs/stream?tail=${logTail}`;
+    const url = `${API_BASE}/containers/${encodeURIComponent(id)}/logs/stream?tail=${logTail}&hostId=${encodeURIComponent(selectedHostId)}`;
     const source = new EventSource(url, { withCredentials: true });
 
     const handler = (evt: Event) => {
@@ -200,7 +200,7 @@ export function ContainerDetailPage(): React.ReactElement {
       source.removeEventListener('container:log', handler);
       source.close();
     };
-  }, [id, liveTailEnabled, logTail]);
+  }, [id, liveTailEnabled, logTail, selectedHostId]);
 
   if (detailQuery.isLoading) {
     return <div className="py-12 text-center text-sm text-slate-400">Inspecting container...</div>;
