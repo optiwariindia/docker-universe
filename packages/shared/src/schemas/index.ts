@@ -94,13 +94,74 @@ export const updateHostNetworkSchema = z.object({
   interfaceName: hostInterfaceNameSchema.nullable(),
 });
 
+export const hostConfigIdParamSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .min(2)
+    .max(64)
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/, 'Invalid host identifier'),
+});
+
+const hostEndpointSchema = z
+  .string()
+  .trim()
+  .max(255)
+  .refine(
+    (e) =>
+      !e ||
+      e.startsWith('tcp://') ||
+      e.startsWith('http://') ||
+      e.startsWith('https://') ||
+      e.startsWith('/') ||
+      e.startsWith('mock://') ||
+      e.startsWith('agent-tunnel://'),
+    'Endpoint must start with tcp://, http://, https://, /, agent-tunnel://, or mock://',
+  );
+
+const hostModeSchema = z.enum([
+  'socket',
+  'proxy',
+  'tcp-tls',
+  'agent-direct',
+  'agent-tunnel',
+  'mock',
+]);
+
 export const createHostConfigSchema = z.object({
+  hostId: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(2)
+    .max(48)
+    .regex(/^[a-z0-9][a-z0-9-]*$/, 'Host ID must be lowercase letters, numbers, and hyphens')
+    .optional(),
   name: z.string().trim().min(2).max(64),
-  mode: z.enum(['socket', 'proxy', 'tcp-tls', 'mock']),
-  endpoint: z.string().trim().min(1).max(255),
+  mode: hostModeSchema,
+  endpoint: hostEndpointSchema.optional().default(''),
   readOnly: z.boolean().default(true),
   isEnabled: z.boolean().default(true),
+  isDefault: z.boolean().default(false),
   description: z.string().max(255).default(''),
+  tlsCaPem: z.string().max(16384).optional(),
+  tlsCertPem: z.string().max(16384).optional(),
+  tlsKeyPem: z.string().max(16384).optional(),
+  agentKey: z.string().trim().max(256).optional(),
+});
+
+export const updateHostConfigSchema = z.object({
+  name: z.string().trim().min(2).max(64).optional(),
+  mode: hostModeSchema.optional(),
+  endpoint: hostEndpointSchema.optional(),
+  readOnly: z.boolean().optional(),
+  isEnabled: z.boolean().optional(),
+  isDefault: z.boolean().optional(),
+  description: z.string().max(255).optional(),
+  tlsCaPem: z.string().max(16384).optional(),
+  tlsCertPem: z.string().max(16384).optional(),
+  tlsKeyPem: z.string().max(16384).optional(),
+  agentKey: z.string().trim().max(256).optional(),
 });
 
 export const auditLogsQuerySchema = z.object({

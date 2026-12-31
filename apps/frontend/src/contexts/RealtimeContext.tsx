@@ -9,7 +9,7 @@ import type {
   RealtimeContainersPayload,
   RealtimeStatsPayload,
 } from '@docker-universe/shared';
-import { API_BASE } from '@/lib/api';
+import { API_BASE, getActiveHostId, setActiveHostId } from '@/lib/api';
 import { useAuth } from './AuthContext';
 
 interface RealtimeContextValue {
@@ -39,6 +39,16 @@ function parseSseData<T>(event: MessageEvent): T | null {
   }
 }
 
+const GLOBAL_QUERY_KEYS = new Set([
+  'auth',
+  'hosts',
+  'host-configs',
+  'settings',
+  'users',
+  'audit-logs',
+  'oidc-providers',
+]);
+
 export function RealtimeProvider({ children }: { children: React.ReactNode }): React.ReactElement {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -47,7 +57,33 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }): R
   const [liveStats, setLiveStats] = React.useState<Record<string, ContainerStats>>({});
   const [latestHostMetrics, setLatestHostMetrics] = React.useState<HostMetrics | null>(null);
   const [recentEvents, setRecentEvents] = React.useState<DockerEventItem[]>([]);
-  const [selectedHostId, setSelectedHostId] = React.useState('local-docker');
+  const [selectedHostId, setSelectedHostIdState] = React.useState<string>(
+    () => getActiveHostId() || 'local-docker',
+  );
+
+  const setSelectedHostId = React.useCallback(
+    (nextHostId: string) => {
+      const cleaned = nextHostId.trim();
+      if (!cleaned || cleaned === selectedHostId) return;
+      setActiveHostId(cleaned);
+      setSelectedHostIdState(cleaned);
+      setLiveStats({});
+      setLatestHostMetrics(null);
+      setRecentEvents([]);
+      setConnectionStatus(DEFAULT_STATUS);
+      void queryClient.invalidateQueries({
+        predicate: (query) => {
+          const rootKey = String(query.queryKey[0] ?? '');
+          return !GLOBAL_QUERY_KEYS.has(rootKey);
+        },
+      });
+    },
+    [selectedHostId, queryClient],
+  );
+
+  React.useEffect(() => {
+    setActiveHostId(selectedHostId);
+  }, [selectedHostId]);
 
   React.useEffect(() => {
     if (!user) {
@@ -55,7 +91,10 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }): R
       return;
     }
 
-    const source = new EventSource(`${API_BASE}/stream`, { withCredentials: true });
+    const source = new EventSource(
+      `${API_BASE}/stream?hostId=${encodeURIComponent(selectedHostId)}`,
+      { withCredentials: true },
+    );
 
     source.onopen = () => {
       setConnectionStatus((prev) => ({

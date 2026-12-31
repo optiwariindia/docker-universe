@@ -3,6 +3,7 @@ import { logger } from '../../config/logger.js';
 import type { DockerAdapter } from './DockerAdapter.js';
 import { DockerDiscoveryService } from './DockerDiscoveryService.js';
 import { DockerodeAdapter } from './DockerodeAdapter.js';
+import { HostManager } from './HostManager.js';
 import { MockDockerAdapter } from './MockDockerAdapter.js';
 
 export function createDockerAdapter(): DockerAdapter {
@@ -23,8 +24,12 @@ export function createDockerAdapter(): DockerAdapter {
 
 export const dockerAdapter: DockerAdapter = createDockerAdapter();
 export const dockerDiscoveryService = new DockerDiscoveryService(dockerAdapter);
+export const hostManager = new HostManager(dockerAdapter);
 
 export type { DockerAdapter, LogQueryOptions } from './DockerAdapter.js';
 export { buildInfrastructureGraph, buildStacksFromContainers, DockerDiscoveryService } from './DockerDiscoveryService.js';
-export { DockerodeAdapter } from './DockerodeAdapter.js';
+export { AgentDockerAdapter, type AgentDockerAdapterOptions } from './AgentDockerAdapter.js';
+export { AgentTunnelHub, agentTunnelHub } from './AgentTunnelHub.js';
+export { DockerodeAdapter, type DockerodeAdapterOptions } from './DockerodeAdapter.js';
+export { HostManager, slugifyHostId, type HostConnectionTestResult, type HostRegistryEntry } from './HostManager.js';
 export { MockDockerAdapter } from './MockDockerAdapter.js';

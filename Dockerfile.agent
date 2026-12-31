@@ -1,0 +1,44 @@
+# ==============================================================================
+# Docker Universe Agent - Standalone Remote Host Image (Direct & Reverse Tunnel)
+# Build: docker build -f Dockerfile.agent -t optiwariindia/docker-universe-agent:latest .
+# ==============================================================================
+
+FROM node:24-alpine AS builder
+WORKDIR /app
+
+COPY package.json tsconfig.base.json ./
+COPY packages/shared/package.json packages/shared/package.json
+COPY apps/backend/package.json apps/backend/package.json
+
+RUN npm install -w @docker-universe/shared -w @docker-universe/backend --include-workspace-root
+
+COPY packages/shared packages/shared
+COPY apps/backend apps/backend
+
+RUN npm run build -w @docker-universe/shared && npm run build -w @docker-universe/backend
+
+FROM node:24-alpine AS runtime
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV AGENT_MODE=tunnel
+ENV AGENT_PORT=9443
+ENV AGENT_READ_ONLY=true
+ENV DOCKER_SOCKET_PATH=/var/run/docker.sock
+ENV HOST_PROC_PATH=/proc
+
+COPY package.json ./
+COPY packages/shared/package.json packages/shared/package.json
+COPY apps/backend/package.json apps/backend/package.json
+
+RUN npm install --omit=dev -w @docker-universe/shared -w @docker-universe/backend --include-workspace-root \
+  && npm cache clean --force
+
+COPY --from=builder /app/packages/shared/dist packages/shared/dist
+COPY --from=builder /app/apps/backend/dist apps/backend/dist
+
+WORKDIR /app/apps/backend
+
+EXPOSE 9443
+
+CMD ["node", "dist/agent.js"]

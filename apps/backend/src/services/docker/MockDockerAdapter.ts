@@ -34,7 +34,7 @@ interface MockContainerRecord {
 
 export class MockDockerAdapter implements DockerAdapter {
   public readonly mode = 'mock' as const;
-  public readonly hostId = 'local-docker';
+  public readonly hostId: string;
   public readonly readOnly: boolean;
 
   private containers: Map<string, MockContainerRecord> = new Map();
@@ -43,8 +43,9 @@ export class MockDockerAdapter implements DockerAdapter {
   private images: ImageSummary[] = [];
   private eventListeners: Set<(event: DockerEventItem) => void> = new Set();
 
-  constructor() {
-    this.readOnly = env.DOCKER_READ_ONLY;
+  constructor(options?: { hostId?: string; readOnly?: boolean }) {
+    this.hostId = options?.hostId?.trim() || 'local-docker';
+    this.readOnly = options?.readOnly ?? env.DOCKER_READ_ONLY;
     this.seedInitialState();
   }
 

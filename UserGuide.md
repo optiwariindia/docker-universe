@@ -181,24 +181,40 @@ Then in `docker-universe`:
 
 ---
 
-### 3.3 Connecting to a Remote Docker Host
+### 3.3 Connecting Additional / Remote Docker Hosts (Multi-Server & Agent)
 
+Docker Universe supports **multiple simultaneous Docker hosts** managed dynamically from **Settings → Configured Docker Hosts → Add Server** (zero restart). Switch between servers anytime using the **host selector** in the top navigation bar.
+
+#### Option 1: Docker Universe Agent — Reverse Tunnel (`agent-tunnel`, best for NAT/firewalls)
+No inbound ports needed on the remote server! The agent initiates an outbound WebSocket connection to `wss://<your-universe-domain>/agent` (authenticated via shared key) and reports **real remote OS metrics** (`/proc`, disk, uptime, NICs), Docker events, and live logs.
+1. In **Settings → Configured Docker Hosts → Add Server**, select **`agent-tunnel`** and leave **Shared Key** blank to auto-generate one.
+2. Copy the one-time `docker run` or `docker-compose.yml` snippet shown after saving and run it on the remote server.
+3. Ensure **Websockets Support** is enabled on your reverse proxy (e.g., Nginx Proxy Manager) for `/socket.io/`.
+
+#### Option 2: Docker Universe Agent — Direct Pull (`agent-direct`, private network/VPN)
+When Docker Universe can reach the remote server directly over LAN/VPN:
+1. Select **`agent-direct`**, enter endpoint `http://<REMOTE_IP>:9443` (or HTTPS via proxy), and leave **Shared Key** blank to auto-generate one.
+2. Run the generated agent snippet on the remote host (bind port `9443` strictly to your private/VPN interface).
+
+Build the standalone agent image anytime from the repo root:
+```bash
+docker build -f Dockerfile.agent -t optiwariindia/docker-universe-agent:latest .
+```
+
+> **Agent security notes:** Shared keys are AES-256-GCM encrypted in MongoDB, verified with constant-time SHA-256 comparison, and can be rotated anytime with the **Key** button in Settings. Keep `AGENT_READ_ONLY=true` and mount `/var/run/docker.sock:ro` on monitoring-only nodes.
+
+#### Option 3: `docker-socket-proxy` or Mutual TLS (no Docker Universe agent)
 Never expose unauthenticated port `2375` to the public internet. Use one of:
 
 1. **Private VPN (Tailscale / WireGuard) + `docker-socket-proxy`:**
-   - Run `docker-socket-proxy` on the remote server bound **only** to its private/VPN IP (`<VPN_IP>:2375:2375`).
-   - Point Docker Universe at `DOCKER_HOST=tcp://<VPN_IP>:2375` and `DOCKER_SOCKET_PATH=`.
+   - Run `docker-socket-proxy` on the remote server bound **only** to its private/VPN IP (`<VPN_IP>:2375:2375`, `POST=0` for read-only monitoring).
+   - Add it in **Settings → Configured Docker Hosts → Add Server** with mode `proxy` and endpoint `tcp://<VPN_IP>:2375`, then click **Test**.
 2. **Mutual TLS (mTLS on port `2376`):**
    - Enable TLS verification on the remote Docker daemon (`ca.pem`, `cert.pem`, `key.pem`).
-   - Mount the client certs read-only into the container (e.g. `/certs:ro`) and configure:
-     ```env
-     DOCKER_HOST=tcp://<REMOTE_HOST>:2376
-     DOCKER_SOCKET_PATH=
-     DOCKER_TLS_VERIFY=1
-     DOCKER_CERT_PATH=/certs
-     ```
+   - Add it in **Settings → Configured Docker Hosts → Add Server** with mode `tcp-tls`, endpoint `tcp://<REMOTE_HOST>:2376`, and paste the PEM certs (encrypted at rest with AES-256-GCM using `JWT_SECRET`).
+   - Alternatively, for a single primary host via `.env`, mount certs read-only (`/certs:ro`) and set `DOCKER_HOST=tcp://<REMOTE_HOST>:2376`, `DOCKER_SOCKET_PATH=`, `DOCKER_TLS_VERIFY=1`, `DOCKER_CERT_PATH=/certs`.
 
-> **Note on host metrics for remote hosts:** `docker-socket-proxy` only proxies the Docker Engine API. Host-level OS CPU/RAM/disk/uptime metrics in the backend are read from `HOST_PROC_PATH` on the machine running Docker Universe itself.
+> **Note on host metrics for proxy/mTLS hosts:** `docker-socket-proxy` and raw Docker TCP API do not expose remote OS metrics; host CPU/RAM/disk/uptime come from the local machine running Docker Universe. Use **Docker Universe Agent** (`agent-tunnel` or `agent-direct`) for true remote OS metrics.
 
 ---
 

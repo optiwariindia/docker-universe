@@ -48,11 +48,11 @@ export function Sidebar({
       )}
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-sky-500/20 bg-[#070d1d]/95 backdrop-blur-xl transition-transform duration-200 lg:static lg:translate-x-0',
+          'fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-sky-500/20 bg-[#070d1d]/95 backdrop-blur-xl transition-transform duration-200 lg:static lg:h-full lg:translate-x-0',
           mobileOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
-        <div className="flex h-16 items-center gap-3 border-b border-sky-500/20 px-5">
+        <div className="flex h-16 shrink-0 items-center gap-3 border-b border-sky-500/20 px-5">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-sky-400 to-blue-600 text-slate-950 shadow-glow">
             <Orbit className="h-5 w-5" />
           </div>
@@ -66,7 +66,7 @@ export function Sidebar({
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-4">
           {visibleItems.map((item) => {
             const Icon = item.icon;
             return (
@@ -91,7 +91,7 @@ export function Sidebar({
           })}
         </nav>
 
-        <div className="border-t border-sky-500/15 p-4 text-xs text-slate-500">
+        <div className="shrink-0 border-t border-sky-500/15 p-4 text-xs text-slate-500">
           <div className="flex items-center justify-between">
             <span>API Version</span>
             <span className="font-mono text-sky-400">v1</span>

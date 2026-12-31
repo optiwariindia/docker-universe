@@ -52,6 +52,68 @@ import {
 import { collectHostMetrics } from '../../utils/hostMetrics.js';
 import type { DockerAdapter, LogQueryOptions } from './DockerAdapter.js';
 
+export interface DockerodeAdapterOptions {
+  hostId?: string;
+  name?: string;
+  mode?: 'socket' | 'proxy' | 'tcp-tls';
+  endpoint?: string;
+  readOnly?: boolean;
+  tlsCa?: string;
+  tlsCert?: string;
+  tlsKey?: string;
+}
+
+function buildDockerodeClientFromOptions(options?: DockerodeAdapterOptions): {
+  client: Docker;
+  endpoint: string;
+  connMode: 'socket' | 'proxy' | 'tcp-tls';
+} {
+  const configuredEndpoint = options?.endpoint?.trim();
+  const configuredMode = options?.mode;
+
+  if (configuredEndpoint) {
+    if (configuredMode === 'socket' || configuredEndpoint.startsWith('/')) {
+      return {
+        client: new Docker({ socketPath: configuredEndpoint }),
+        endpoint: configuredEndpoint,
+        connMode: 'socket',
+      };
+    }
+
+    const normalized = configuredEndpoint.replace(/^tcp:\/\//, 'http://');
+    const url = new URL(normalized.includes('://') ? normalized : `http://${normalized}`);
+    const isTls = configuredMode === 'tcp-tls' || url.protocol === 'https:';
+    const port = url.port ? Number(url.port) : isTls ? 2376 : 2375;
+
+    if (configuredMode === 'tcp-tls' && options?.tlsCa && options?.tlsCert && options?.tlsKey) {
+      return {
+        client: new Docker({
+          host: url.hostname,
+          port,
+          protocol: 'https',
+          ca: options.tlsCa,
+          cert: options.tlsCert,
+          key: options.tlsKey,
+        }),
+        endpoint: configuredEndpoint,
+        connMode: 'tcp-tls',
+      };
+    }
+
+    return {
+      client: new Docker({
+        host: url.hostname,
+        port,
+        protocol: isTls ? 'https' : 'http',
+      }),
+      endpoint: configuredEndpoint,
+      connMode: configuredMode === 'tcp-tls' ? 'tcp-tls' : 'proxy',
+    };
+  }
+
+  return buildDockerodeClient();
+}
+
 function buildDockerodeClient(): { client: Docker; endpoint: string; connMode: 'socket' | 'proxy' | 'tcp-tls' } {
   if (env.DOCKER_HOST && env.DOCKER_HOST.trim().length > 0) {
     const rawHost = env.DOCKER_HOST.trim();
@@ -185,18 +247,21 @@ function normalizeError(err: unknown, resource = 'Docker resource', id?: string)
 
 export class DockerodeAdapter implements DockerAdapter {
   public readonly mode = 'dockerode' as const;
-  public readonly hostId = 'local-docker';
+  public readonly hostId: string;
+  public readonly hostName?: string;
   public readonly readOnly: boolean;
   private readonly docker: Docker;
   private readonly endpoint: string;
   private readonly connMode: 'socket' | 'proxy' | 'tcp-tls';
 
-  constructor() {
-    const config = buildDockerodeClient();
+  constructor(options?: DockerodeAdapterOptions) {
+    const config = buildDockerodeClientFromOptions(options);
+    this.hostId = options?.hostId?.trim() || 'local-docker';
+    this.hostName = options?.name?.trim() || undefined;
     this.docker = config.client;
     this.endpoint = config.endpoint;
     this.connMode = config.connMode;
-    this.readOnly = env.DOCKER_READ_ONLY;
+    this.readOnly = options?.readOnly ?? env.DOCKER_READ_ONLY;
   }
 
   async ping(): Promise<boolean> {
@@ -217,7 +282,7 @@ export class DockerodeAdapter implements DockerAdapter {
 
       return {
         id: this.hostId,
-        name: daemonInfo.Name || 'Local Docker Host',
+        name: this.hostName || daemonInfo.Name || 'Local Docker Host',
         mode: this.connMode,
         endpoint: this.endpoint,
         readOnly: this.readOnly,
@@ -236,7 +301,7 @@ export class DockerodeAdapter implements DockerAdapter {
       logger.warn({ err }, 'Failed to fetch Docker host info');
       return {
         id: this.hostId,
-        name: 'Local Docker Host',
+        name: this.hostName || 'Local Docker Host',
         mode: this.connMode,
         endpoint: this.endpoint,
         readOnly: this.readOnly,

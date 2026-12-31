@@ -1,8 +1,8 @@
 import type { NextFunction, Request, Response } from 'express';
 import { recordAuditLog } from '../services/auth/AuditService.js';
-import { dockerAdapter } from '../services/docker/index.js';
 import { realtimeMonitorService } from '../services/monitoring/RealtimeMonitorService.js';
 import { ValidationError } from '../utils/errors.js';
+import { getRequestHostEntry } from '../utils/requestHost.js';
 
 export const VOLUME_PRUNE_CONFIRM_PHRASE = 'DELETE UNUSED VOLUMES';
 
@@ -11,6 +11,7 @@ export async function pruneImagesController(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
+  const entry = getRequestHostEntry(req);
   const { confirm, danglingOnly = true } = (req.body ?? {}) as {
     confirm?: boolean;
     danglingOnly?: boolean;
@@ -21,7 +22,7 @@ export async function pruneImagesController(
       throw new ValidationError('Cleaning unused images requires explicit confirmation (confirm: true).');
     }
 
-    const result = await dockerAdapter.pruneImages(danglingOnly);
+    const result = await entry.adapter.pruneImages(danglingOnly);
 
     if (req.user) {
       await recordAuditLog({
@@ -32,14 +33,14 @@ export async function pruneImagesController(
         targetType: 'container',
         targetId: danglingOnly ? 'dangling' : 'all-unused',
         targetName: danglingOnly ? 'Dangling Images' : 'All Unused Images',
-        hostId: dockerAdapter.hostId,
+        hostId: entry.hostId,
         status: 'success',
         details: `${result.message} Reclaimed ${result.spaceReclaimedBytes} bytes.`,
         ipAddress: req.ip || '',
       });
     }
 
-    void realtimeMonitorService.pollOverview();
+    void realtimeMonitorService.pollOverview(entry.hostId);
     res.json(result);
   } catch (err) {
     if (req.user) {
@@ -51,7 +52,7 @@ export async function pruneImagesController(
         targetType: 'container',
         targetId: danglingOnly ? 'dangling' : 'all-unused',
         targetName: 'Unused Images',
-        hostId: dockerAdapter.hostId,
+        hostId: entry.hostId,
         status: 'failure',
         details: err instanceof Error ? err.message : 'Image prune failed',
         ipAddress: req.ip || '',
@@ -62,12 +63,13 @@ export async function pruneImagesController(
 }
 
 export async function listUnusedVolumesController(
-  _req: Request,
+  req: Request,
   res: Response,
   next: NextFunction,
 ): Promise<void> {
   try {
-    const all = await dockerAdapter.listVolumes();
+    const entry = getRequestHostEntry(req);
+    const all = await entry.adapter.listVolumes();
     const unused = all.filter((v) => v.associatedContainersCount === 0);
     res.json({
       volumes: unused,
@@ -83,6 +85,7 @@ export async function pruneVolumesController(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
+  const entry = getRequestHostEntry(req);
   const { confirm, confirmPhrase, names } = (req.body ?? {}) as {
     confirm?: boolean;
     confirmPhrase?: string;
@@ -99,7 +102,7 @@ export async function pruneVolumesController(
       );
     }
 
-    const result = await dockerAdapter.pruneUnusedVolumes(names);
+    const result = await entry.adapter.pruneUnusedVolumes(names);
 
     if (req.user) {
       await recordAuditLog({
@@ -110,14 +113,14 @@ export async function pruneVolumesController(
         targetType: 'container',
         targetId: 'unused-volumes',
         targetName: `${result.deletedCount} volume(s)`,
-        hostId: dockerAdapter.hostId,
+        hostId: entry.hostId,
         status: result.failedCount > 0 ? 'failure' : 'success',
         details: result.message,
         ipAddress: req.ip || '',
       });
     }
 
-    void realtimeMonitorService.pollOverview();
+    void realtimeMonitorService.pollOverview(entry.hostId);
     res.json(result);
   } catch (err) {
     if (req.user) {
@@ -129,7 +132,7 @@ export async function pruneVolumesController(
         targetType: 'container',
         targetId: 'unused-volumes',
         targetName: 'Unused Volumes',
-        hostId: dockerAdapter.hostId,
+        hostId: entry.hostId,
         status: 'failure',
         details: err instanceof Error ? err.message : 'Volume prune failed',
         ipAddress: req.ip || '',
@@ -144,6 +147,7 @@ export async function deleteVolumeController(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
+  const entry = getRequestHostEntry(req);
   const name = String(req.params.name);
   const { confirm, confirmName } = (req.body ?? {}) as {
     confirm?: boolean;
@@ -160,7 +164,7 @@ export async function deleteVolumeController(
       );
     }
 
-    await dockerAdapter.removeVolume(name);
+    await entry.adapter.removeVolume(name);
 
     if (req.user) {
       await recordAuditLog({
@@ -171,14 +175,14 @@ export async function deleteVolumeController(
         targetType: 'container',
         targetId: name,
         targetName: name,
-        hostId: dockerAdapter.hostId,
+        hostId: entry.hostId,
         status: 'success',
         details: `Deleted unused volume '${name}'`,
         ipAddress: req.ip || '',
       });
     }
 
-    void realtimeMonitorService.pollOverview();
+    void realtimeMonitorService.pollOverview(entry.hostId);
     res.json({ ok: true, name, message: `Volume '${name}' deleted.` });
   } catch (err) {
     if (req.user) {
@@ -190,7 +194,7 @@ export async function deleteVolumeController(
         targetType: 'container',
         targetId: name,
         targetName: name,
-        hostId: dockerAdapter.hostId,
+        hostId: entry.hostId,
         status: 'failure',
         details: err instanceof Error ? err.message : 'Volume deletion failed',
         ipAddress: req.ip || '',

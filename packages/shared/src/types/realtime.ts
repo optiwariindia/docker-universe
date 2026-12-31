@@ -28,7 +28,7 @@ export interface RealtimeLogPayload {
 export interface RealtimeConnectionStatus {
   connected: boolean;
   dockerConnected: boolean;
-  adapter: 'dockerode' | 'mock';
+  adapter: 'dockerode' | 'mock' | 'agent';
   readOnly: boolean;
   timestamp: string;
   message?: string;

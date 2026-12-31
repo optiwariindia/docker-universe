@@ -5,6 +5,7 @@ import { env } from './config/env.js';
 import { logger } from './config/logger.js';
 import { createSocketServer } from './realtime/socketServer.js';
 import { bootstrapDatabaseDefaults } from './services/auth/AuthService.js';
+import { hostManager } from './services/docker/index.js';
 import { realtimeMonitorService } from './services/monitoring/RealtimeMonitorService.js';
 
 async function bootstrap(): Promise<void> {
@@ -26,6 +27,7 @@ async function bootstrap(): Promise<void> {
   const httpServer = http.createServer(app);
   const io = createSocketServer(httpServer);
 
+  await hostManager.syncFromDatabase();
   await realtimeMonitorService.start();
 
   httpServer.listen(env.PORT, () => {

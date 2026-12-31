@@ -1,3 +1,5 @@
+import type { HostConnectionMode } from './agent.js';
+
 export type UserRole = 'admin' | 'operator' | 'viewer';
 
 export type AuthProvider = 'local' | 'oidc';
@@ -109,11 +111,14 @@ export interface AppSettings {
 export interface HostConfigItem {
   id: string;
   name: string;
-  mode: 'socket' | 'proxy' | 'tcp-tls' | 'mock';
+  mode: HostConnectionMode;
   endpoint: string;
   isDefault: boolean;
   isEnabled: boolean;
   readOnly: boolean;
+  hasTlsCerts?: boolean;
+  hasAgentKey?: boolean;
+  tunnelConnected?: boolean;
   description: string;
   createdAt: string;
   updatedAt: string;

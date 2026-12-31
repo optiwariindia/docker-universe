@@ -1,12 +1,12 @@
 import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Save, Server, Shield } from 'lucide-react';
+import { KeyRound, Save, Shield } from 'lucide-react';
 import type {
   AppSettings,
   AuditLogEntry,
-  HostConfigItem,
   MonitoringPreferences,
 } from '@docker-universe/shared';
+import { DockerHostsSection } from '@/components/settings/DockerHostsSection';
 import { OidcProvidersSection } from '@/components/settings/OidcProvidersSection';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -30,11 +30,6 @@ export function SettingsPage(): React.ReactElement {
   const settingsQuery = useQuery({
     queryKey: ['settings'],
     queryFn: () => apiRequest<AppSettings>('/settings'),
-  });
-
-  const hostsQuery = useQuery({
-    queryKey: ['host-configs'],
-    queryFn: () => apiRequest<{ hosts: HostConfigItem[] }>('/host-configs'),
   });
 
   const auditQuery = useQuery({
@@ -213,37 +208,7 @@ export function SettingsPage(): React.ReactElement {
         </Card>
 
         {/* Configured Docker Hosts */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Server className="h-4 w-4 text-sky-400" />
-              Configured Docker Hosts
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {(hostsQuery.data?.hosts ?? []).length === 0 ? (
-              <p className="text-sm text-slate-500">
-                Using environment-configured Docker connection.
-              </p>
-            ) : (
-              hostsQuery.data?.hosts.map((host) => (
-                <div
-                  key={host.id}
-                  className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 text-sm"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-white">{host.name}</span>
-                    <div className="flex gap-1.5">
-                      <Badge variant="default">{host.mode}</Badge>
-                      {host.readOnly && <Badge variant="warning">read-only</Badge>}
-                    </div>
-                  </div>
-                  <div className="mt-1 font-mono text-xs text-slate-400">{host.endpoint}</div>
-                </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
+        <DockerHostsSection />
       </div>
 
       {/* OIDC / SSO Identity Providers (Admin only — zero restart) */}

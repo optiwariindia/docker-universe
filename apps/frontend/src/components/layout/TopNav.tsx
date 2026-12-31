@@ -46,6 +46,13 @@ export function TopNav({ onMenuClick }: { onMenuClick: () => void }): React.Reac
 
   const hosts = hostsQuery.data?.hosts ?? [];
 
+  React.useEffect(() => {
+    if (hosts.length > 0 && !hosts.some((h) => h.id === selectedHostId)) {
+      const first = hosts[0];
+      if (first) setSelectedHostId(first.id);
+    }
+  }, [hosts, selectedHostId, setSelectedHostId]);
+
   const searchResults = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q || !overviewQuery.data) return [];
@@ -82,7 +89,7 @@ export function TopNav({ onMenuClick }: { onMenuClick: () => void }): React.Reac
   }, [searchQuery, overviewQuery.data]);
 
   return (
-    <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-sky-500/20 bg-[#070d1d]/85 px-4 backdrop-blur-xl lg:px-6">
+    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-sky-500/20 bg-[#070d1d]/85 px-4 backdrop-blur-xl lg:px-6">
       <div className="flex items-center gap-3">
         <Button
           type="button"
@@ -107,7 +114,7 @@ export function TopNav({ onMenuClick }: { onMenuClick: () => void }): React.Reac
             {hosts.length > 0 ? (
               hosts.map((h) => (
                 <option key={h.id} value={h.id} className="bg-slate-900 text-slate-100">
-                  {h.name} ({h.mode})
+                  {h.connected ? '●' : '○'} {h.name} ({h.mode})
                 </option>
               ))
             ) : (
